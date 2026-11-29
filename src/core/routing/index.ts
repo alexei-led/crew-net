@@ -2,8 +2,8 @@
 export interface RouteItem {
   /** `owner/repo` of the thread the item sits on. */
   repo: string;
-  /** PR or Issue number of the thread, if any. */
-  thread?: number;
+  /** A direct request or matched reply may be delivered elsewhere in this repo. */
+  repoFallback?: boolean;
   /** Head branch of the PR; absent for Issues and items without a thread. */
   branch?: string;
   /** `owner/repo` of the PR head when it differs from `repo` (a fork). Fork branches are never checked out here. */
@@ -33,10 +33,9 @@ export interface LiveSession {
  * `checkout`: the session has the PR branch checked out.
  * `clone`: the PR branch is checked out in another worktree of the session's clone.
  * `repo`: most recently active session in the item's repo.
- * `any`: most recently active session in any repo; never woken.
- * `none`: no lead session; the item waits for the next session's digest.
+ * `none`: no eligible lead session; the item remains in the inbox.
  */
-export type RouteStep = "checkout" | "clone" | "repo" | "any";
+export type RouteStep = "checkout" | "clone" | "repo";
 
 export type Route =
   | { session: string; step: RouteStep; wakeable: boolean }
@@ -58,9 +57,7 @@ function mostRecent(sessions: readonly LiveSession[]): LiveSession | undefined {
  * Pick exactly one session for an item, or none. First match wins:
  * 1. A lead whose working copy has the item's PR branch checked out.
  * 2. A lead whose clone has that branch in another worktree (a worker's).
- * 3. The most recently active lead in the item's repo.
- * 4. The most recently active lead in any repo; `wakeable` is false.
- * 5. None.
+ * 3. If permitted, the most recently active lead in the item's repo, without wake.
  * Workers are never a target. Several matches in one step: most recent.
  */
 export function route(
@@ -68,11 +65,12 @@ export function route(
   sessions: readonly LiveSession[],
 ): Route {
   const leads = sessions.filter((s) => s.role === "lead");
+  if (!item.repo) return NONE;
   const inRepo = leads.filter((s) => same(s.repo, item.repo));
   const pick = (candidates: LiveSession[], step: RouteStep): Route | null => {
     const session = mostRecent(candidates);
     return session
-      ? { session: session.id, step, wakeable: step !== "any" }
+      ? { session: session.id, step, wakeable: step !== "repo" }
       : null;
   };
 
@@ -83,7 +81,9 @@ export function route(
     const checkedOut = sessions.filter(
       (s) => same(s.repo, item.repo) && s.branch === branch,
     );
-    const roots = new Set(checkedOut.map((s) => s.cloneRoot));
+    const roots = new Set(
+      checkedOut.filter((s) => s.role === "worker").map((s) => s.cloneRoot),
+    );
     const hit =
       pick(
         inRepo.filter((s) => s.branch === branch),
@@ -95,5 +95,5 @@ export function route(
       );
     if (hit) return hit;
   }
-  return pick(inRepo, "repo") ?? pick(leads, "any") ?? NONE;
+  return (item.repoFallback ? pick(inRepo, "repo") : null) ?? NONE;
 }

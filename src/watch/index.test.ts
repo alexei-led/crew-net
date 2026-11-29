@@ -5,7 +5,12 @@ import { join } from "node:path";
 import { FileStoreAdapter } from "../adapters/store/index";
 import { pull } from "../app/fixtures/fakes";
 import { world as makeWorld } from "../app/fixtures/world";
-import { NOTICE_MAX_AGE_MS, Watcher } from "../app/watch";
+import {
+  deliverTo,
+  NOTICE_MAX_AGE_MS,
+  REPLAY_WINDOW_MS,
+  Watcher,
+} from "../app/watch";
 import type { HelloEvent, HelperEvent, ItemEvent } from "../protocol/index";
 import { runWatch, sendToWatch } from "./index";
 
@@ -80,6 +85,8 @@ const ask: ItemEvent = {
   addressed: true,
   from: "maria",
   repo: "o/r",
+  repoKey: "github.com/o/r",
+  pull: true,
   thread: 7,
   event: "ask",
 };
@@ -244,9 +251,32 @@ describe("watch", () => {
     await b.tick();
     expect(aOut.filter((e) => e.type === "item")).toEqual([]);
     expect(bOut.filter((e) => e.type === "item")).toEqual([
-      { ...ask, wakeable: true, ownPr: true },
+      expect.objectContaining({
+        ...ask,
+        wakeable: true,
+        ownPr: true,
+        delivery: expect.objectContaining({
+          worktree: "/work/b",
+          branch: "feat/b",
+        }),
+      }),
     ]);
     expect((await w.store.delivered.get(ask.id))?.sessionId).toBe("sb");
+  });
+
+  test("a watcher never replays an item the prompt hook claimed", async () => {
+    const w = await twoSessions();
+    const out: HelperEvent[] = [];
+    const watcher = new Watcher(w.ports, "sb", (e) => out.push(e));
+    await watcher.start(hello("sb", "/work/b"));
+    await w.store.inbox.put(ask);
+    const claimed = await deliverTo(w.ports, "sb", { replayMs: 0 });
+    expect(claimed).toHaveLength(1);
+    expect(
+      await deliverTo(w.ports, "sb", { replayMs: REPLAY_WINDOW_MS }),
+    ).toEqual([]);
+    await watcher.tick();
+    expect(out.filter((e) => e.type === "item")).toEqual([]);
   });
 
   test("a restarted watcher replays its recent claims without a second delivery", async () => {
@@ -261,7 +291,14 @@ describe("watch", () => {
       hello("sb", "/work/b"),
     );
     expect(firstOut.filter((e) => e.type === "item")).toHaveLength(1);
-    expect(secondOut.filter((e) => e.type === "item")).toHaveLength(1);
+    expect(secondOut.filter((e) => e.type === "item")).toEqual([
+      expect.objectContaining({ id: ask.id, wakeable: false }),
+    ]);
+    const movedOut: HelperEvent[] = [];
+    await new Watcher(w.ports, "sb", (e) => movedOut.push(e)).start(
+      hello("sb", "/work/a"),
+    );
+    expect(movedOut.filter((e) => e.type === "item")).toEqual([]);
     const deliveries = (await w.store.events.read()).filter(
       (e) => e.type === "delivery",
     );

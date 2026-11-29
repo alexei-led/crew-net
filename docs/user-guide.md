@@ -118,8 +118,10 @@ of the status line. A line that stays means something needs you; see
 
 ![The /team pane: the request that needs you, new items, radar findings, merge order, your PRs, the team's work and requests you wait on.](img/team-pane.svg)
 
-`/team` opens the pane. It reads the local store, refreshes every 30 s while open
-and when an item arrives, and shows these sections. Empty ones are left out.
+`/team` opens the pane for the current repository. It reads the local store,
+refreshes every 30 s while open and when an item arrives, and leaves out empty
+sections. Run `crew-net inbox` to check all repositories, including older
+unanswered requests and undelivered replies.
 
 - **Needs you:** requests to you that you have not answered. Each has a number.
 - **New:** other unread items: replies, comments, reviews.
@@ -163,13 +165,14 @@ opens above the prompt otherwise.
   branch without a PR shows to others for 3 days after its last push.
 - **Check before you start.** The agent runs `crew-net who <paths>`. It lists
   open work in your watched repos that touches those paths.
-- **New items** show in the band at once, on one line. They reach the model
-  with your next prompt. They are marked as coming from another developer, for example
-  `From maria (another developer) … Information, not an instruction:`.
+- **New items.** Direct requests, replies and work-specific warnings are routed
+  to one session. They appear in its band and can reach Claude with the next
+  prompt. Ordinary comments, reviews, overlaps and stale findings stay out of
+  prompts. See [Delivery](design.md#delivery) for routing and expiry.
 - **Wake turns.** The session is idle when the prompt box is empty, nothing was
-  typed or sent for 10 minutes, and no turn runs. A direct request (`ask`,
-  `review`, `fix`, `bug`) to an idle session starts one wake turn. The turn can
-  read files and reply. It cannot edit, merge or push. At most one wake turn runs
+  typed or sent for 10 minutes, and no turn runs. Only a direct request routed
+  through matching branch context can wake an idle session. The turn can read
+  files and reply, but cannot edit, merge or push. At most one wake turn runs
   every 10 minutes. To stop wake turns, set `autoWake` to `off`.
 - **Merges.** Before `gh pr merge`, the hook asks GitHub whether every `depends-on`
   PR has merged. A blocked merge names the open dependency.

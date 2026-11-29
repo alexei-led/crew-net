@@ -258,6 +258,7 @@ export interface InboxEntry {
 export interface DeliveryClaim {
   sessionId: string;
   atMs: number;
+  scope?: { worktree: string; branch: string };
 }
 
 export type SessionRole = "lead" | "worker";
@@ -305,8 +306,12 @@ export interface StorePort {
     list(): Promise<InboxEntry[]>;
   };
   delivered: {
-    /** Claim delivery. True when this session holds the claim, also on a repeat. */
-    claim(id: string, sessionId: string): Promise<boolean>;
+    /** Claim delivery. True only for the caller that creates the claim. */
+    claim(
+      id: string,
+      sessionId: string,
+      scope?: DeliveryClaim["scope"],
+    ): Promise<boolean>;
     get(id: string): Promise<DeliveryClaim | undefined>;
   };
   outbox: {

@@ -77,6 +77,7 @@ async function closeRequests(
         text: `your ${request.kind} to ${request.to} on ${thread} is closed: ${thread} ${WHY[state]}`,
         addressed: false,
         repo: slug,
+        repoKey: key,
         thread: request.number,
         event: "request-closed",
       },

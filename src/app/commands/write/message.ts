@@ -5,6 +5,7 @@ import {
   REQUEST_KINDS,
   type ReplyStatus,
   renderMessageMarker,
+  repliedKey,
 } from "../../../protocol/index";
 import {
   CommandError,
@@ -44,9 +45,6 @@ export interface SendResult {
   /** True when this command opened the Issue it posted on. */
   openedIssue: boolean;
 }
-
-/** Store key that marks an inbox item as answered: `{ status, re, atMs }`. */
-export const REPLIED_KEY_PREFIX = "replied:";
 
 /** Outbox summary: the first line, capped. */
 const SUMMARY_MAX = 200;
@@ -304,7 +302,7 @@ export async function reply(
   await ctx.github.postComment(repo, thread, body);
   const atMs = ctx.clock.now();
   await ctx.store.kv
-    .set(`${REPLIED_KEY_PREFIX}${args.item}`, { status, re: msgId, atMs })
+    .set(repliedKey(args.item), { status, re: msgId, atMs })
     .catch(() => undefined);
   await logEvent(ctx, {
     type: "request.replied",

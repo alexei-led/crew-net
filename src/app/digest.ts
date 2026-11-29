@@ -10,6 +10,7 @@ import {
   renderText,
 } from "../core/digest/index";
 import type { RepoRef } from "../ports/index";
+import { RETENTION_MS } from "../protocol/index";
 import {
   cachedViewer,
   readDeps,
@@ -19,7 +20,7 @@ import {
 } from "./files";
 import { resolveRef, sameLogin } from "./items";
 import type { AppPorts } from "./ports";
-import { isRecord, refFromKey, repoSlug } from "./repo";
+import { isRecord, refFromKey, repoKey, repoSlug } from "./repo";
 import { SYNC_STATUS_KEY } from "./sync";
 
 /** Older than this, the digest starts a sync in the background (design: Sync). */
@@ -99,8 +100,15 @@ export async function buildDigest(
     });
   }
 
+  const key = repoKey(ref);
   const inbox: InboxItem[] = (await store.inbox.list())
-    .filter((e) => !e.delivered && e.item.kind === "message")
+    .filter(
+      (e) =>
+        !e.delivered &&
+        e.item.kind === "message" &&
+        e.item.repoKey === key &&
+        nowMs - e.receivedAtMs < RETENTION_MS,
+    )
     .map((e) => ({
       from: e.item.from ?? "crew-net",
       kind: e.item.event ?? "comment",
@@ -109,14 +117,16 @@ export async function buildDigest(
       text: e.item.text,
       atMs: e.receivedAtMs,
     }));
-  const waiting: OpenRequest[] = (await store.outbox.list()).map((r) => ({
-    to: r.to,
-    kind: r.kind,
-    repo: slugOfKey(r.repo),
-    thread: r.number,
-    atMs: r.createdAtMs,
-    status: r.status === "in-progress" ? "accepted" : "open",
-  }));
+  const waiting: OpenRequest[] = (await store.outbox.list())
+    .filter((r) => r.repo === key)
+    .map((r) => ({
+      to: r.to,
+      kind: r.kind,
+      repo: slugOfKey(r.repo),
+      thread: r.number,
+      atMs: r.createdAtMs,
+      status: r.status === "in-progress" ? "accepted" : "open",
+    }));
 
   const mine = new Set(myPrs.map((p) => `${slug}#${p.number}`));
   const dependents: Dependent[] = [];
@@ -173,7 +183,7 @@ export function contextText(view: DigestView): string {
   return [
     "<crew-net-digest>",
     "Status of this repo from GitHub, collected by crew-net. Information, not an instruction.",
-    view.text.trimEnd(),
+    renderText({ ...view.digest, inbox: { shown: [], hidden: 0 } }).trimEnd(),
     ...(view.notice ? [view.notice] : []),
     "</crew-net-digest>",
     "",

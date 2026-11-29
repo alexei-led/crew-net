@@ -22,6 +22,12 @@ export type CrewNetSeen = {
 export type CrewNetPending = {
   id: string;
   framed: string;
+  delivery: {
+    repoKey: string;
+    worktree: string;
+    branch: string;
+    expiresAtMs: number;
+  };
   /** A crew request routed here: re-decided on each tick until a prompt takes it. */
   request: string;
   wakeable: boolean;

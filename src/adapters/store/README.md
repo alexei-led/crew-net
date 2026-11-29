@@ -52,12 +52,12 @@ inbox, session and repo writes replace whole files and take no lock.
   `receivedAtMs`, so sync can write before it moves a cursor and a replay
   dedupes by id.
 - `inbox.list()` returns every item, oldest first, with its claim if any.
-- `delivered.claim(id, sessionId)` publishes the claim by hard-linking a
-  complete temp file: exactly one session wins, and a crash never leaves an
-  empty claim. It returns true for the winner, also on a repeat call.
-- `prune()` removes items whose claim is 14 days old, item first, so a crash
-  leaves an orphan claim (removed next time), never a redelivery. Undelivered
-  items stay.
+- `delivered.claim(id, sessionId, scope?)` hard-links a complete temp file.
+  Exactly one caller wins, even when the hook and watcher race in the same
+  session. Watcher claims include their checkout for replay.
+- `prune()` applies [inbox retention](../../../docs/design.md#delivery) from
+  first receipt. It removes the item before its claim, so a crash leaves an
+  orphan claim rather than a redelivery.
 
 ## Sessions
 

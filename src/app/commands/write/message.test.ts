@@ -1,10 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import { GitHubAdapter } from "../../../adapters/github/index";
+import { repliedKey } from "../../../protocol/index";
 import { BRANCH, harness, ME, pull, REPO, refusal } from "./fixtures/fakes";
 import {
   ask,
   type CommandError,
-  REPLIED_KEY_PREFIX,
   renderReply,
   renderSend,
   reply,
@@ -366,7 +366,7 @@ describe("reply (design: Protocol on GitHub, Protocol on GitHub)", () => {
       re: "k3f9",
       status: marked,
     });
-    expect(h.store.values.get(`${REPLIED_KEY_PREFIX}c-1`)).toEqual({
+    expect(h.store.values.get(repliedKey("c-1"))).toEqual({
       status: marked,
       re: "k3f9",
       atMs: 1_000_000,

@@ -13,6 +13,12 @@ export const ROOT = "/w/reflex";
 export const PID = 4242;
 export const MINUTE = 60_000;
 export const START_MS = 1_000_000;
+export const DELIVERY = {
+  repoKey: "github.com/doiteng/reflex",
+  worktree: ROOT,
+  branch: "main",
+  expiresAtMs: START_MS + 86_400_000,
+};
 
 /** The band above the prompt, as a surface mounts it. */
 export const BAND = {
@@ -63,6 +69,7 @@ export function ask(id = "c-1", extra: Record<string, unknown> = {}): string {
     text: "Does #2310 need the new users.tier column first?",
     addressed: true,
     wakeable: true,
+    delivery: DELIVERY,
     ...extra,
   });
 }
@@ -115,6 +122,7 @@ export interface World {
   sessionId: string;
   /** What `$.session.root()` answers: `/cd` or a worktree move changes it. */
   root: string;
+  branch: string;
   /** The origin remote `$.session.repo()` answers. */
   remote: string;
   /** Plugin submits stay unsettled until `releaseSubmits`, as one queued behind a running turn. */
@@ -170,6 +178,7 @@ export function world(on: On, mock: Mock): World {
     draft: "",
     sessionId: "session-1",
     root: ROOT,
+    branch: "main",
     remote: "git@github.com:doiteng/reflex.git",
     hangPluginSubmits: false,
     dropPluginSubmits: false,
@@ -295,6 +304,14 @@ export function world(on: On, mock: Mock): World {
         w.sent.push(JSON.parse(l));
       return ran("");
     }
+    if (sub === "inbox" && action === "--scope")
+      return ran(
+        JSON.stringify({
+          repoKey: "github.com/doiteng/reflex",
+          worktree: w.root,
+          branch: w.branch,
+        }),
+      );
     if (sub === "digest" || sub === "inbox" || sub === "sync") {
       w.reads.push(e.argv);
       return ran(

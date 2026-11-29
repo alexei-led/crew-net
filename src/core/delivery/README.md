@@ -18,6 +18,6 @@ Decides what to do with one inbound item now (design: Delivery). Pure; adapters 
 - A decision holds only for `nowMs`. Callers run `decide` again on each tick
   for every item not yet delivered, so an ask held back by a running turn or the
   wake cooldown starts the next wake turn once those clear.
-- `wakeable` comes from routing: false when the session was picked only because
-  no session is in the item's repo.
+- The caller supplies `wakeable` only for a new direct request with matching
+  work context. See [Delivery](../../../docs/design.md#delivery).
 - Findings, replies, people's comments and dependency events never wake.

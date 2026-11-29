@@ -77,6 +77,8 @@ describe("inbox job", () => {
         addressed: true,
         from: "maria",
         repo: REPO,
+        repoKey: `github.com/${REPO}`,
+        pull: true,
         thread: 2,
         event: "ask",
         msgId: "k3f9",
@@ -1083,7 +1085,7 @@ describe("store maintenance", () => {
     w.advance(15 * DAY);
     const report = await w.sync();
     expect(report.jobs).toContainEqual({ job: "prune", outcome: "ran" });
-    expect((await w.items()).map((i) => i.id)).toEqual(["unclaimed"]);
+    expect(await w.items()).toEqual([]);
     w.advance(DAY - 1);
     expect((await w.sync()).jobs).toContainEqual({
       job: "prune",

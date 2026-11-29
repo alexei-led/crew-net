@@ -30,10 +30,16 @@ import type {
   SessionRecord,
   StorePort,
 } from "../../ports/index";
-import { decodeEvent, type ItemEvent } from "../../protocol/index";
+import {
+  decodeEvent,
+  type ItemEvent,
+  isDirectRequest,
+  keepExpiredItem,
+  RETENTION_MS,
+  repliedKey,
+} from "../../protocol/index";
 
-/** Delivered items and dead session files are removed after this age. */
-export const RETENTION_MS = 14 * 24 * 60 * 60 * 1000;
+export { RETENTION_MS } from "../../protocol/index";
 /** A session whose last heartbeat is older than this is not live. */
 export const SESSION_LIVE_MS = 3 * 60 * 1000;
 /** A job holding its lock longer than this can be taken over. */
@@ -123,7 +129,24 @@ function parseOwner(value: unknown): LockOwner | undefined {
 function parseClaim(value: unknown): DeliveryClaim | undefined {
   const raw = fields(value);
   if (!raw || !isString(raw.sessionId) || !isTime(raw.atMs)) return undefined;
-  return { sessionId: raw.sessionId, atMs: raw.atMs };
+  const scope = fields(raw.scope);
+  if (
+    raw.scope !== undefined &&
+    (!scope || !isString(scope.worktree) || !isString(scope.branch))
+  )
+    return undefined;
+  return {
+    sessionId: raw.sessionId,
+    atMs: raw.atMs,
+    ...(scope
+      ? {
+          scope: {
+            worktree: scope.worktree as string,
+            branch: scope.branch as string,
+          },
+        }
+      : {}),
+  };
 }
 
 function parseItem(value: unknown): ItemEvent | undefined {
@@ -464,11 +487,17 @@ export class FileStoreAdapter implements StorePort {
   };
 
   readonly delivered = {
-    claim: async (id: string, sessionId: string): Promise<boolean> => {
+    claim: async (
+      id: string,
+      sessionId: string,
+      scope?: DeliveryClaim["scope"],
+    ): Promise<boolean> => {
       if (!sessionId) throw new Error("Session id must not be empty");
-      const path = this.claimPath(id);
-      this.publish(path, { sessionId, atMs: this.clock.now() }, randomUUID());
-      return this.read(path, parseClaim)?.sessionId === sessionId;
+      return this.publish(
+        this.claimPath(id),
+        { sessionId, atMs: this.clock.now(), scope },
+        randomUUID(),
+      );
     },
     get: async (id: string): Promise<DeliveryClaim | undefined> =>
       this.read(this.claimPath(id), parseClaim),
@@ -734,12 +763,30 @@ export class FileStoreAdapter implements StorePort {
 
   readonly prune = async (): Promise<void> => {
     const now = this.clock.now();
-    for (const name of this.names(this.path("delivered"), HASHED)) {
-      const claim = this.read(this.path("delivered", name), parseClaim);
-      if (!claim || now - claim.atMs < RETENTION_MS) continue;
+    for (const name of this.names(this.path("inbox"), HASHED_JSON)) {
+      const path = this.path("inbox", name);
+      const entry = this.entryAt(path);
+      if (!entry || now - entry.receivedAtMs < RETENTION_MS) continue;
+      const key = repliedKey(entry.item.id);
+      const replied =
+        isDirectRequest(entry.item) && this.readKv(key) !== undefined;
+      if (keepExpiredItem(entry.item, entry.delivered !== undefined, replied))
+        continue;
       // Item first: a crash in between leaves an orphan claim, never a redelivery.
-      this.remove(this.path("inbox", `${name}.json`));
-      this.remove(this.path("delivered", name));
+      this.remove(path);
+      this.remove(this.claimPath(entry.item.id));
+      if (replied) this.remove(this.kvPath(key));
+    }
+    for (const name of this.names(this.path("delivered"), HASHED)) {
+      const path = this.path("delivered", name);
+      const claim = this.read(path, parseClaim);
+      if (
+        claim &&
+        now - claim.atMs >= RETENTION_MS &&
+        !this.read(this.path("inbox", `${name}.json`), parseStored)
+      ) {
+        this.remove(path);
+      }
     }
     for (const { path, record } of this.allSessions())
       if (now - record.seenAtMs >= RETENTION_MS) this.remove(path);

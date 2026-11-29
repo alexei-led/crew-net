@@ -468,7 +468,12 @@ async function report(
         addressed: false,
         from: f.other.owner,
         repo: f.mine.repo,
-        ...(f.mine.pr !== undefined ? { thread: f.mine.pr } : {}),
+        repoKey: repoKey(active.ref),
+        ...(f.mine.pr !== undefined
+          ? { thread: f.mine.pr, pull: true }
+          : f.mine.branch
+            ? { branch: f.mine.branch }
+            : {}),
         event: f.kind,
       },
       nowMs,

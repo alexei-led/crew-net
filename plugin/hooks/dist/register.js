@@ -54,13 +54,25 @@ function decodeEvent(line) {
       return malformed(`bad ${name}`);
   }
   if (type === "item") {
-    for (const name of ["from", "repo", "event", "msgId"]) {
+    for (const name of [
+      "from",
+      "repo",
+      "event",
+      "msgId",
+      "repoKey",
+      "branch"
+    ]) {
       if (fields[name] !== undefined && !isString(fields[name]))
         return malformed(`bad ${name}`);
     }
     if (fields.thread !== undefined && !isInt(fields.thread))
       return malformed("bad thread");
-    for (const name of ["wakeable", "ownPr"]) {
+    if (fields.delivery !== undefined) {
+      const delivery = fields.delivery;
+      if (!delivery || !isString(delivery.repoKey) || !isString(delivery.worktree) || !isString(delivery.branch) || !isInt(delivery.expiresAtMs))
+        return malformed("bad delivery");
+    }
+    for (const name of ["wakeable", "ownPr", "pull"]) {
       if (fields[name] !== undefined && !isBoolean(fields[name]))
         return malformed(`bad ${name}`);
     }
@@ -81,6 +93,9 @@ function decodeEvent(line) {
 var REQUEST_KINDS = ["ask", "review", "fix", "bug"];
 var LOGIN_PATTERN = "[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})";
 var LOGIN = new RegExp(`^${LOGIN_PATTERN}$`);
+
+// src/protocol/inbox.ts
+var RETENTION_MS = 14 * 24 * 60 * 60 * 1000;
 // src/protocol/state-block.ts
 var KNOWN_FIELDS = new Set(["state", "scope", "depends-on", "lead"]);
 // src/core/delivery/index.ts
@@ -978,12 +993,36 @@ async function signals($, s) {
     out.lastWakeAtMs = s.lastWakeAtMs;
   return out;
 }
-async function wake($, p) {
+async function matchingPending($, r, pending) {
+  if (!pending.length)
+    return [];
+  try {
+    const result = await $.process.run([NODE, r.cli, "inbox", "--scope"], {
+      cwd: r.root,
+      timeoutMs: SEND_TIMEOUT_MS
+    });
+    if (result.exitCode !== 0 || result.isStdoutTruncated || run !== r)
+      return;
+    const scope = result.stdout.trim() ? JSON.parse(result.stdout) : {};
+    const nowMs = await $.clock.now();
+    const sessionId = await $.session.id();
+    const root = await $.session.root();
+    if (run !== r || sessionId !== r.hello.session || root !== r.root)
+      return;
+    return pending.filter(({ delivery }) => delivery && nowMs < delivery.expiresAtMs && delivery.repoKey === scope.repoKey && delivery.worktree === scope.worktree && delivery.branch === scope.branch);
+  } catch (error) {
+    log($, `cannot check inbox scope: ${String(error)}`);
+    return;
+  }
+}
+async function wake($, r, p) {
+  if (!(await matchingPending($, r, [p]))?.length)
+    return false;
   const token = nonce();
   const nowMs = await $.clock.now();
   let armed = false;
   await change($, (s) => {
-    armed = s.wake.token === null && s.wake.turnId === null && s.turnId === null;
+    armed = s.sessionId === r.hello.session && s.wake.token === null && s.wake.turnId === null && s.turnId === null && s.pending.some((x) => x.id === p.id);
     if (!armed)
       return s;
     return {
@@ -1011,17 +1050,22 @@ async function wake($, p) {
 }
 async function recheck($, r) {
   const s = await readSession($);
-  const candidates = s.pending.filter((p) => p.wakeable);
+  const nowMs = await $.clock.now();
+  const expired = new Set(s.pending.filter((p) => !p.delivery || p.delivery.expiresAtMs <= nowMs).map((p) => p.id));
+  if (expired.size)
+    await change($, (state) => ({
+      ...state,
+      pending: state.pending.filter((p) => !expired.has(p.id)),
+      band: state.band.filter((b) => b.kind !== "item" || !expired.has(b.id))
+    }));
+  const candidates = s.pending.filter((p) => p.wakeable && !expired.has(p.id));
   if (candidates.length === 0)
     return;
   const sig = await signals($, s);
-  const nowMs = await $.clock.now();
   for (const p of candidates) {
     const actions = decide({ kind: p.request, wakeable: p.wakeable }, sig, r.settings, nowMs);
-    if (actions.includes("wake")) {
-      await wake($, p);
+    if (actions.includes("wake") && await wake($, r, p))
       return;
-    }
   }
 }
 async function onItem($, r, event) {
@@ -1035,9 +1079,12 @@ async function onItem($, r, event) {
   const nowMs = await $.clock.now();
   let outcome = "band";
   if (item.kind !== "digest") {
+    if (!event.delivery || event.delivery.expiresAtMs <= nowMs)
+      return;
     const pending = {
       id: item.id,
       framed: frame(item, nonce()),
+      delivery: event.delivery,
       request: item.request,
       wakeable: item.wakeable,
       ref: item.ref,
@@ -1045,7 +1092,7 @@ async function onItem($, r, event) {
     };
     const actions = decide({ kind: item.request, wakeable: item.wakeable }, await signals($, s), r.settings, nowMs);
     await change($, (x) => ({ ...x, pending: [...x.pending, pending] }));
-    outcome = actions.includes("wake") && await wake($, pending) ? "wake" : "context";
+    outcome = actions.includes("wake") && await wake($, r, pending) ? "wake" : "context";
   }
   await change($, (x) => ({
     ...bandEntry(item.id, "item", bandText(item, outcome), nowMs, bandGlyph(item))(x),
@@ -1200,7 +1247,7 @@ async function connect($, options) {
   };
   if (repo !== undefined)
     hello.repo = repo;
-  await change($, (s) => ({ ...s, sessionId: session }));
+  await change($, (s) => s.sessionId === session ? s : { ...INITIAL, sessionId: session });
   lastTypingMs ??= await $.clock.now();
   startWatcher($, {
     gen: 0,
@@ -1219,8 +1266,11 @@ async function followSession($) {
   const root = await $.session.root();
   if (id === r.hello.session && root === r.root)
     return;
-  if (id !== r.hello.session)
-    await change($, (s) => ({ ...s, sessionId: id }));
+  await change($, (s) => id !== s.sessionId ? { ...INITIAL, sessionId: id } : {
+    ...s,
+    pending: [],
+    band: s.band.filter((b) => b.kind !== "item")
+  });
   const { stop: _old, repo: _repo, hello: _hello, ...rest } = r;
   const { repo: _helloRepo, ...base } = r.hello;
   const repo = root === r.root ? r.repo : repoFromRemote((await $.session.repo())?.remote ?? null) ?? "";
@@ -1273,14 +1323,18 @@ function register(on, options) {
     if (e.command !== undefined)
       return next(e);
     const queued = (await readSession($)).pending;
-    if (queued.length === 0)
+    if (!run || queued.length === 0)
       return next(e);
-    const result = await next({
+    const matching = await matchingPending($, run, queued);
+    if (!matching)
+      return next(e);
+    const result = await next(matching.length ? {
       ...e,
-      context: [...e.context ?? [], ...queued.map((p) => p.framed)]
-    });
-    if (result.drop === undefined) {
-      const ids = new Set(queued.map((p) => p.id));
+      context: [...e.context ?? [], ...matching.map((p) => p.framed)]
+    } : e);
+    if (result.drop === undefined || matching.length !== queued.length) {
+      const kept = new Set(result.drop === undefined ? [] : matching.map((p) => p.id));
+      const ids = new Set(queued.filter((p) => !kept.has(p.id)).map((p) => p.id));
       await change($, (s) => ({
         ...s,
         pending: s.pending.filter((p) => !ids.has(p.id)),

@@ -5,6 +5,7 @@ import {
   ask,
   BAND,
   bash,
+  DELIVERY,
   denied,
   goIdle,
   line,
@@ -69,6 +70,18 @@ test("an active session gets the item framed with the next prompt, once", async 
   expect(framed).toContain("Does #2310 need the new users.tier column first?");
   const second = await userPrompt($, "and then?");
   expect(second.context).toBeUndefined();
+});
+
+test("a checkout switch invalidates buffered context and a held wake", async ($, on) => {
+  const w = world(on, mock);
+  await start($, w);
+  await w.emit(ask());
+  w.branch = "other-branch";
+  await goIdle(w);
+  expect(w.submits).toHaveLength(0);
+  expect((await userPrompt($, "new topic")).context).toBeUndefined();
+  w.branch = "main";
+  expect((await userPrompt($, "back")).context).toBeUndefined();
 });
 
 test("a peer cannot close the frame with a forged end marker", async ($, on) => {
@@ -138,6 +151,7 @@ test("idle: a direct request starts one wake turn, not awaited, and it is acked"
       repo: "doiteng/reflex",
       text: "conflicts with maria #2318: users.yaml",
       addressed: false,
+      delivery: DELIVERY,
     }),
   );
   expect(acks(w)["f-1"]).toBe("context");

@@ -1,14 +1,18 @@
 import { type LiveSession, route } from "../core/routing/index";
 import type { SessionRecord } from "../ports/index";
-import type {
-  AckEvent,
-  HelloEvent,
-  HelperEvent,
-  ItemEvent,
+import {
+  type AckEvent,
+  type HelloEvent,
+  type HelperEvent,
+  type ItemEvent,
+  isDirectRequest,
+  RETENTION_MS,
+  repliedKey,
 } from "../protocol/index";
-import { readSnapshot } from "./files";
+import { cachedViewer, readSnapshot } from "./files";
+import { sameLogin } from "./items";
 import type { AppPorts } from "./ports";
-import { isRecord, refFromKey, refFromSlug, repoSlug } from "./repo";
+import { isRecord, refFromKey } from "./repo";
 import { beat, end } from "./session";
 import { runSync, SYNC_STATUS_KEY } from "./sync";
 
@@ -16,15 +20,21 @@ import { runSync, SYNC_STATUS_KEY } from "./sync";
 export const REPLAY_WINDOW_MS = 60 * 60_000;
 
 const NOTICE_PREFIX = /^crew-net: /;
+const ACTIONABLE_EVENTS = new Set([
+  "conflict",
+  "order",
+  "unblocked",
+  "dependency-closed",
+  "auto-merge-off",
+]);
 /** A notice no sync has refreshed for this long is old news: the jobs since ran fresh. */
 export const NOTICE_MAX_AGE_MS = 15 * 60_000;
 
 function liveSession(s: SessionRecord): LiveSession {
-  const ref = s.repo ? refFromKey(s.repo) : undefined;
   return {
     id: s.sessionId,
     role: s.role,
-    repo: ref ? repoSlug(ref) : "",
+    repo: s.repo ?? "",
     worktree: s.worktree,
     branch: s.branch ?? "",
     // A heartbeat from a build before clone roots stands alone.
@@ -41,11 +51,7 @@ export interface DeliverOptions {
 }
 
 /**
- * Route each unclaimed item with `core/routing` (design: Delivery), claim the
- * ones that go to `sessionId` (first claim wins across sessions) and return
- * them, oldest first, with `wakeable` from the route and `ownPr` when the
- * session's branch has an open PR. `addressed` stays true only on a
- * wakeable route. Also returns this session's recent claims for replay.
+ * Claim eligible items for one lead. Replay is scoped to the same checkout and never wakes.
  */
 export async function deliverTo(
   ports: AppPorts,
@@ -56,49 +62,64 @@ export async function deliverTo(
   const nowMs = clock.now();
   const records = await store.sessions.live();
   const sessions = records.map(liveSession);
-  const self = records.find((s) => s.sessionId === sessionId);
-  const selfRef = self?.repo ? refFromKey(self.repo) : undefined;
-  const host = selfRef?.host ?? "github.com";
-  const heads = new Map<string, Map<number, string>>();
-  const headsOf = async (slug: string): Promise<Map<number, string>> => {
-    let byNumber = heads.get(slug);
-    if (!byNumber) {
-      const ref = refFromSlug(host, slug);
-      const pulls = ref ? ((await readSnapshot(store, ref))?.pulls ?? []) : [];
-      byNumber = new Map(pulls.map((p) => [p.number, p.headRef]));
-      heads.set(slug, byNumber);
-    }
-    return byNumber;
-  };
-  const ownPr =
-    selfRef !== undefined &&
-    !!self?.branch &&
-    [...(await headsOf(repoSlug(selfRef))).values()].includes(self.branch);
+  const self = sessions.find((s) => s.id === sessionId);
+  const selfRef = self ? refFromKey(self.repo) : undefined;
+  if (self?.role !== "lead" || !selfRef) return [];
+  const pulls = (await readSnapshot(store, selfRef))?.pulls ?? [];
+  const byNumber = new Map(pulls.map((p) => [p.number, p]));
+  const scope = { worktree: self.worktree, branch: self.branch };
+  const viewer = await cachedViewer(store, selfRef.host);
 
   const out: ItemEvent[] = [];
   for (const entry of await store.inbox.list()) {
-    const { item } = entry;
-    if (options.sent?.has(item.id)) continue;
-    const claim = entry.delivered;
-    if (claim) {
-      if (claim.sessionId !== sessionId) continue;
-      if (nowMs - claim.atMs >= options.replayMs) continue;
-    }
-    const branch =
-      item.repo && item.thread !== undefined
-        ? (await headsOf(item.repo.toLowerCase())).get(item.thread)
+    const { item, delivered: claim } = entry;
+    const expiresAtMs = entry.receivedAtMs + RETENTION_MS;
+    if (
+      item.repoKey !== self.repo ||
+      expiresAtMs <= nowMs ||
+      options.sent?.has(item.id)
+    )
+      continue;
+    const direct = isDirectRequest(item);
+    const repoFallback =
+      direct || (item.kind === "message" && item.event === "reply");
+    if (!repoFallback && !ACTIONABLE_EVENTS.has(item.event ?? "")) continue;
+    if (direct && (await store.kv.get(repliedKey(item.id))) !== undefined)
+      continue;
+    if (
+      claim &&
+      (claim.sessionId !== sessionId ||
+        claim.scope?.worktree !== scope.worktree ||
+        claim.scope.branch !== scope.branch ||
+        nowMs - claim.atMs >= options.replayMs)
+    )
+      continue;
+    const pr =
+      item.pull && item.thread !== undefined
+        ? byNumber.get(item.thread)
         : undefined;
+    const branch = item.pull
+      ? pr?.fork
+        ? undefined
+        : pr?.headRef
+      : item.branch;
     const routed = route(
-      {
-        repo: item.repo ?? "",
-        ...(item.thread !== undefined ? { thread: item.thread } : {}),
-        ...(branch ? { branch } : {}),
-      },
-      sessions,
+      { repo: self.repo, repoFallback, ...(branch ? { branch } : {}) },
+      claim
+        ? sessions.filter((s) => s.id === sessionId || s.role === "worker")
+        : sessions,
     );
+    if (routed.session !== sessionId) continue;
     if (!claim) {
-      if (routed.session !== sessionId) continue;
-      if (!(await store.delivered.claim(item.id, sessionId))) continue;
+      // Hook claims go straight to the prompt; only watcher claims can replay.
+      if (
+        !(await store.delivered.claim(
+          item.id,
+          sessionId,
+          options.replayMs > 0 ? scope : undefined,
+        ))
+      )
+        continue;
       // Prune may have removed the item and its old claim since the listing.
       if (!(await store.inbox.get(item.id))) continue;
       await store.events.append({
@@ -112,9 +133,15 @@ export async function deliverTo(
     }
     out.push({
       ...item,
-      addressed: item.addressed && routed.wakeable,
-      wakeable: routed.wakeable,
-      ownPr,
+      delivery: { ...scope, repoKey: self.repo, expiresAtMs },
+      wakeable: !claim && direct && routed.wakeable,
+      ownPr: !!(
+        viewer &&
+        pr &&
+        !pr.fork &&
+        pr.headRef === self.branch &&
+        sameLogin(pr.author, viewer)
+      ),
     });
   }
   return out;

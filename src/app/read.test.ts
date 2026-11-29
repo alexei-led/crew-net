@@ -118,6 +118,8 @@ describe("digest", () => {
       addressed: true,
       from: "maria",
       repo: "o/r",
+      repoKey: "github.com/o/r",
+      pull: true,
       thread: 7,
       event: "ask",
     });
@@ -140,6 +142,10 @@ describe("digest", () => {
     expect(view.text).toContain("⚠ conflicts with #7");
     expect(view.text).toContain("olga/x");
     expect(view.text).toContain('maria asks on #7: "Does #7 need the column?"');
+    for (const branch of ["feat/mine", "feat/other"])
+      expect(
+        contextText(await buildDigest(w.ports, REF, branch)),
+      ).not.toContain("Does #7 need the column?");
     expect(view.text).toContain("maria on #8: review requested 40m ago");
   });
 
@@ -230,9 +236,12 @@ describe("rendering peer text", () => {
         text: "x",
         addressed: false,
         repo,
+        repoKey: `github.com/${repo}`,
       });
     expect(
-      (await inboxView(w.store, START, "O/Web")).unread.map((l) => l.id),
+      (await inboxView(w.store, START, "github.com/O/Web")).unread.map(
+        (l) => l.id,
+      ),
     ).toEqual(["o/web"]);
   });
 });
@@ -276,7 +285,7 @@ describe("inbox view", () => {
       });
     }
     const view = await inboxView(w.store, START);
-    expect(view.unread.map((l) => l.id)).toEqual(["ask2", "c1"]);
+    expect(view.unread.map((l) => l.id)).toEqual(["c1"]);
     expect(view.toMe.map((l) => l.id)).toEqual(["ask1"]);
     expect(view.fromMe.map((r) => `${r.id} ${r.repo}`)).toEqual([
       "old1 o/r",
@@ -416,6 +425,30 @@ describe("session registry", () => {
 });
 
 describe("delivery routing", () => {
+  test("routine radar findings stay out of prompts, including in other repositories", async () => {
+    const w = world();
+    await w.store.sessions.beat({
+      sessionId: "lead",
+      pid: process.pid,
+      harness: "claude-code",
+      role: "lead",
+      worktree: "/work/b",
+      repo: "github.com/o/other",
+      branch: "main",
+    });
+    const item = {
+      type: "item",
+      id: "old-radar",
+      kind: "finding",
+      text: "stale finding",
+      addressed: false,
+      repo: "o/r",
+      event: "stale",
+    } as const;
+    await w.store.inbox.put(item);
+    expect(await deliverTo(w.ports, "lead", { replayMs: 0 })).toEqual([]);
+    expect(await w.store.delivered.get(item.id)).toBeUndefined();
+  });
   test.each([
     ["clone root known -> clone step", "/work/a", "clone", ["lead-b"]],
     ["no clone root -> repo step", undefined, "repo", []],
@@ -468,16 +501,89 @@ describe("delivery routing", () => {
         addressed: true,
         from: "maria",
         repo: "o/r",
+        repoKey: "github.com/o/r",
+        pull: true,
         thread: 7,
         event: "ask",
       });
       for (const other of leadsElsewhere)
         expect(await deliverTo(w.ports, other, { replayMs: 0 })).toEqual([]);
       const items = await deliverTo(w.ports, "lead-a", { replayMs: 0 });
-      expect(items.map((i) => i.id)).toEqual([id]);
+      expect(items.map((i) => ({ id: i.id, wakeable: i.wakeable }))).toEqual([
+        { id, wakeable: step === "clone" },
+      ]);
       expect(
         (await w.store.events.read()).find((e) => e.type === "delivery"),
       ).toMatchObject({ session: "lead-a", step });
+    },
+  );
+
+  test.each([
+    [true, false, "checkout", true],
+    [false, false, "fallback", false],
+    [true, true, "fallback", false],
+  ] as const)(
+    "only a same-repo PR checkout can wake (pull=%s fork=%s)",
+    async (isPull, fork, target, wakeable) => {
+      const w = world();
+      await writeSnapshot(w.store, REF, {
+        fetchedAtMs: START,
+        pulls: [
+          snapshotPull(
+            {
+              ...pull(7, "maria", "feat/peer"),
+              headRepo: fork ? "maria/r" : "o/r",
+            },
+            "o/r",
+          ),
+        ],
+      });
+      for (const [sessionId, repo, branch, lastPromptAtMs] of [
+        ["checkout", "github.com/o/r", "feat/peer", START - 1],
+        ["fallback", "github.com/o/r", "main", START],
+        ["other-host", "git.example.com/o/r", "feat/peer", START],
+      ] as const)
+        await w.store.sessions.beat({
+          sessionId,
+          repo,
+          branch,
+          lastPromptAtMs,
+          pid: process.pid,
+          harness: "claude-code",
+          role: "lead",
+          worktree: `/work/${sessionId}`,
+        });
+      await w.store.inbox.put({
+        type: "item",
+        id: "request",
+        kind: "message",
+        event: "ask",
+        text: "question on sender's work",
+        addressed: true,
+        repo: "o/r",
+        repoKey: "github.com/o/r",
+        pull: isPull,
+        thread: 7,
+        from: "maria",
+      });
+      expect(await deliverTo(w.ports, "other-host", { replayMs: 0 })).toEqual(
+        [],
+      );
+      expect(
+        await deliverTo(
+          w.ports,
+          target === "checkout" ? "fallback" : "checkout",
+          { replayMs: 0 },
+        ),
+      ).toEqual([]);
+      expect(await deliverTo(w.ports, target, { replayMs: 0 })).toEqual([
+        expect.objectContaining({
+          id: "request",
+          addressed: true,
+          wakeable,
+          ownPr: false,
+        }),
+      ]);
     },
   );
 
@@ -498,11 +604,13 @@ describe("delivery routing", () => {
       type: "item" as const,
       id,
       kind: "message" as const,
-      text: "old news",
-      addressed: false,
+      text: "a direct request",
+      addressed: true,
       from: "maria",
       repo: "o/r",
+      repoKey: "github.com/o/r",
       thread: 7,
+      event: "ask",
     };
     // The listing still shows the item; prune has removed it since.
     const store = Object.create(w.store);

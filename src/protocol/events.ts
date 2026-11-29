@@ -32,7 +32,20 @@ export interface ItemEvent extends Tagged<"item"> {
   event?: string;
   /** Marker `id` of a crew request, for `crew-net reply` to answer with `re=`. */
   msgId?: string;
-  /** From routing: false when the session got the item only because no session is in its repo. Never wake without it. */
+  /** Canonical repository identity for local routing. */
+  repoKey?: string;
+  /** The source confirmed this thread is a PR. */
+  pull?: boolean;
+  /** Verified target for findings on a local branch, even before a PR exists. */
+  branch?: string;
+  /** Delivery scope stamped by the watcher, not by a peer. */
+  delivery?: {
+    repoKey: string;
+    worktree: string;
+    branch: string;
+    expiresAtMs: number;
+  };
+  /** Only a new addressed request with matching work context can wake. */
   wakeable?: boolean;
   /** The receiving session's branch has an open PR (a wake turn may update its state). */
   ownPr?: boolean;
@@ -149,13 +162,31 @@ export function decodeEvent(line: string): DecodeEventResult {
     if (!check(fields[name])) return malformed(`bad ${name}`);
   }
   if (type === "item") {
-    for (const name of ["from", "repo", "event", "msgId"]) {
+    for (const name of [
+      "from",
+      "repo",
+      "event",
+      "msgId",
+      "repoKey",
+      "branch",
+    ]) {
       if (fields[name] !== undefined && !isString(fields[name]))
         return malformed(`bad ${name}`);
     }
     if (fields.thread !== undefined && !isInt(fields.thread))
       return malformed("bad thread");
-    for (const name of ["wakeable", "ownPr"]) {
+    if (fields.delivery !== undefined) {
+      const delivery = fields.delivery as Fields | null;
+      if (
+        !delivery ||
+        !isString(delivery.repoKey) ||
+        !isString(delivery.worktree) ||
+        !isString(delivery.branch) ||
+        !isInt(delivery.expiresAtMs)
+      )
+        return malformed("bad delivery");
+    }
+    for (const name of ["wakeable", "ownPr", "pull"]) {
       if (fields[name] !== undefined && !isBoolean(fields[name]))
         return malformed(`bad ${name}`);
     }
