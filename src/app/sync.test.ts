@@ -213,7 +213,7 @@ describe("inbox job", () => {
       const w = world();
       await w.store.outbox.put({
         id: "k3f9",
-        repo: "github.com/o/r",
+        repo: "github.com/O/R",
         number: 2,
         to: "maria",
         kind: "review",

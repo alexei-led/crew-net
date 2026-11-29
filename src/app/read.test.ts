@@ -149,6 +149,54 @@ describe("digest", () => {
     expect(view.text).toContain("maria on #8: review requested 40m ago");
   });
 
+  test("startup keeps only work-specific conflict and order alerts", async () => {
+    const w = await seeded();
+    const mine = { repo: "o/r", owner: "me", branch: "feat/mine", pr: 7 };
+    const other = { repo: "o/r", owner: "maria", pr: 8 };
+    await writeRadar(w.store, REF, {
+      computedAtMs: START,
+      work: [],
+      findings: [
+        {
+          kind: "stale",
+          mine,
+          other,
+          paths: ["stale-only.ts"],
+          key: "stale",
+          mayWake: false,
+        },
+        {
+          kind: "overlap",
+          mine,
+          other,
+          paths: ["overlap-only.ts"],
+          key: "overlap",
+          mayWake: false,
+        },
+        {
+          kind: "conflict",
+          mine,
+          other,
+          paths: ["conflict.ts"],
+          key: "conflict",
+          mayWake: false,
+        },
+      ],
+    });
+    const explicit = (await buildDigest(w.ports, REF, "feat/mine")).text;
+    expect(explicit).toContain("stale-only.ts");
+    expect(explicit).toContain("overlap-only.ts");
+    const startup = contextText(
+      await buildDigest(w.ports, REF, "feat/mine", "startup"),
+    );
+    expect(startup).toContain("conflict.ts");
+    expect(startup).not.toContain("stale-only.ts");
+    expect(startup).not.toContain("overlap-only.ts");
+    expect(
+      contextText(await buildDigest(w.ports, REF, "other-branch", "startup")),
+    ).not.toContain("conflict.ts");
+  });
+
   test("is stale without a snapshot or with an old one", async () => {
     const w = world();
     expect((await buildDigest(w.ports, REF, "main")).stale).toBe(true);
@@ -586,6 +634,44 @@ describe("delivery routing", () => {
       ]);
     },
   );
+
+  test("a legacy request retains its verified repository but cannot wake", async () => {
+    const w = world();
+    const id = "comment:github.com/o/r#7:1";
+    await w.store.inbox.put({
+      type: "item",
+      id,
+      repo: "o/r",
+      thread: 7,
+      kind: "message",
+      addressed: true,
+      event: "ask",
+      text: "q",
+    });
+    for (const [sessionId, repo] of [
+      ["home", "github.com/o/r"],
+      ["other", "ghe.example/o/r"],
+    ] as const)
+      await w.store.sessions.beat({
+        sessionId,
+        repo,
+        pid: process.pid,
+        harness: "claude-code",
+        role: "lead",
+        worktree: `/work/${sessionId}`,
+      });
+    expect((await inboxView(w.store, START, "github.com/o/r")).toMe).toEqual([
+      expect.objectContaining({ id }),
+    ]);
+    expect(await deliverTo(w.ports, "other", { replayMs: 0 })).toEqual([]);
+    expect(await deliverTo(w.ports, "home", { replayMs: 0 })).toEqual([
+      expect.objectContaining({ id, wakeable: false }),
+    ]);
+    await w.store.kv.set(`replied:${id}`, { status: "accepted" });
+    expect((await inboxView(w.store, START, "github.com/o/r")).toMe).toEqual([
+      expect.objectContaining({ id }),
+    ]);
+  });
 
   test("an item pruned between the read and the claim is not delivered", async () => {
     const w = world();

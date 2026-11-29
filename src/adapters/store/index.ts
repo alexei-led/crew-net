@@ -37,6 +37,7 @@ import {
   keepExpiredItem,
   RETENTION_MS,
   repliedKey,
+  replyIsTerminal,
 } from "../../protocol/index";
 
 export { RETENTION_MS } from "../../protocol/index";
@@ -769,7 +770,7 @@ export class FileStoreAdapter implements StorePort {
       if (!entry || now - entry.receivedAtMs < RETENTION_MS) continue;
       const key = repliedKey(entry.item.id);
       const replied =
-        isDirectRequest(entry.item) && this.readKv(key) !== undefined;
+        isDirectRequest(entry.item) && replyIsTerminal(this.readKv(key));
       if (keepExpiredItem(entry.item, entry.delivered !== undefined, replied))
         continue;
       // Item first: a crash in between leaves an orphan claim, never a redelivery.

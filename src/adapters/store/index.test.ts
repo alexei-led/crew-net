@@ -257,6 +257,29 @@ describe("inbox and delivery", () => {
     expect((await store.inbox.list()).map((e) => e.item.id)).toEqual(["ask"]);
   });
 
+  test.each(["accepted", "answered", "done", "declined"])(
+    "aged request with status %s is retained only while still open",
+    async (status) => {
+      const store = open();
+      await store.inbox.put({
+        ...item("review"),
+        kind: "message",
+        event: "review",
+        addressed: true,
+      });
+      await store.delivered.claim("review", "s1");
+      await store.kv.set("replied:review", { status });
+      now = T0 + RETENTION_MS;
+      await store.prune();
+      expect((await store.inbox.get("review")) !== undefined).toBe(
+        status === "accepted",
+      );
+      expect((await store.delivered.get("review")) !== undefined).toBe(
+        status === "accepted",
+      );
+    },
+  );
+
   test("prune removes old news and orphan claims, not recent items", async () => {
     const store = open();
     await store.inbox.put(item("old"));

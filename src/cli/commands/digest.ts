@@ -31,7 +31,12 @@ export const digest: Command = {
     }
     const refresh = ctx.args.switches.has("--refresh");
     if (refresh) await runSync(ports, here);
-    const view = await buildDigest(ports, here.ref, branch);
+    const view = await buildDigest(
+      ports,
+      here.ref,
+      branch,
+      format === "context" ? "startup" : "explicit",
+    );
     const refreshing = view.stale && !refresh;
     if (refreshing) {
       ctx.runtime.detach([

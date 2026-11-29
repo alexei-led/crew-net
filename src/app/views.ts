@@ -6,10 +6,11 @@ import {
   keepExpiredItem,
   RETENTION_MS,
   repliedKey,
+  replyIsTerminal,
 } from "../protocol/index";
 import { cachedViewer, readRadar, readSnapshot } from "./files";
 import { sameLogin } from "./items";
-import { refFromKey, repoSlug } from "./repo";
+import { itemRepoRef, refFromKey, repoKey, repoSlug } from "./repo";
 
 export interface WhoEntry {
   repo: string;
@@ -105,7 +106,7 @@ export function renderWho(entries: readonly WhoEntry[]): string {
 export interface InboxView {
   /** Items no session has taken yet. */
   unread: InboxLine[];
-  /** Requests to me that I have not answered. */
+  /** Requests to me without a terminal reply. */
   toMe: InboxLine[];
   /** My open requests. */
   fromMe: {
@@ -125,6 +126,7 @@ export interface InboxLine {
   event: string;
   from: string;
   repo: string;
+  host?: string;
   thread?: number;
   text: string;
   ageMs: number;
@@ -138,14 +140,16 @@ export async function inboxView(
 ): Promise<InboxView> {
   const inRepo = (r: string | undefined) =>
     repo === undefined || (r ?? "").toLowerCase() === repo.toLowerCase();
-  const entries = (await store.inbox.list()).filter((e) =>
-    inRepo(e.item.repoKey),
-  );
-  const line = (e: (typeof entries)[number]): InboxLine => ({
+  const entries = await store.inbox.list();
+  const line = (
+    e: (typeof entries)[number],
+    ref: RepoRef | undefined,
+  ): InboxLine => ({
     id: e.item.id,
     event: e.item.event ?? e.item.kind,
     from: e.item.from ?? "crew-net",
-    repo: e.item.repo ?? "",
+    repo: ref ? repoSlug(ref) : (e.item.repo ?? ""),
+    ...(ref ? { host: ref.host } : {}),
     ...(e.item.thread !== undefined ? { thread: e.item.thread } : {}),
     text: e.item.text,
     ageMs: nowMs - e.receivedAtMs,
@@ -153,17 +157,21 @@ export async function inboxView(
   const toMe: InboxLine[] = [];
   const unread: InboxLine[] = [];
   for (const e of entries) {
+    const ref = itemRepoRef(e.item);
+    if (!inRepo(ref && repoKey(ref))) continue;
     const direct = isDirectRequest(e.item);
-    const replied =
-      direct && (await store.kv.get(repliedKey(e.item.id))) !== undefined;
-    if (direct && !replied) toMe.push(line(e));
+    const marker = direct
+      ? await store.kv.get(repliedKey(e.item.id))
+      : undefined;
+    const terminal = replyIsTerminal(marker);
+    if (direct && !terminal) toMe.push(line(e, ref));
     if (
       !e.delivered &&
-      !replied &&
+      marker === undefined &&
       (nowMs - e.receivedAtMs < RETENTION_MS ||
-        keepExpiredItem(e.item, false, replied))
+        keepExpiredItem(e.item, false, terminal))
     )
-      unread.push(line(e));
+      unread.push(line(e, ref));
   }
   const fromMe = (await store.outbox.list())
     .filter((r) => inRepo(r.repo))

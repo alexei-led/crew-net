@@ -198,6 +198,7 @@ describe.skipIf(!LIVE)("live sandbox write commands", () => {
       addressed: true,
       from: PEER,
       repo: SANDBOX,
+      repoKey: `github.com/${SANDBOX}`,
       thread: a,
       event: "ask",
       msgId: sent.id,

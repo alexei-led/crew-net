@@ -330,6 +330,7 @@ function inboundAsk(over: Record<string, unknown> = {}) {
     addressed: true,
     from: "maria",
     repo: REPO,
+    repoKey: `github.com/${REPO}`,
     thread: 10,
     event: "ask",
     msgId: "k3f9",
@@ -373,6 +374,35 @@ describe("reply (design: Protocol on GitHub, Protocol on GitHub)", () => {
     });
   });
 
+  test.each(["stored", "legacy"])(
+    "reply uses the %s inbox host, not the checkout host",
+    async (kind) => {
+      const h = team();
+      const target = team();
+      const id = `comment:ghe.example/${REPO}#10:1`;
+      h.store.addInbox(
+        inboundAsk({
+          id,
+          repoKey: kind === "stored" ? `ghe.example/${REPO}` : undefined,
+        }),
+      );
+      await reply(
+        {
+          ...h.ctx,
+          githubFor: (host) => {
+            expect(host).toBe("ghe.example");
+            return target.github;
+          },
+        },
+        { item: id, text: "ok" },
+      );
+      expect(target.github.comments).toEqual([
+        expect.objectContaining({ repo: REPO, number: 10 }),
+      ]);
+      expect(h.github.comments).toEqual([]);
+    },
+  );
+
   test("output never echoes the peer's text", async () => {
     const h = team();
     h.store.addInbox(inboundAsk());
@@ -412,6 +442,13 @@ describe("reply (design: Protocol on GitHub, Protocol on GitHub)", () => {
       { thread: undefined },
       "refused",
       "is not a crew request",
+    ],
+    [
+      "an item with an ambiguous host",
+      "c-1",
+      { repoKey: undefined },
+      "refused",
+      "GitHub host is unknown",
     ],
   ] as const)("refuses %s", async (_n, item, over, code, message) => {
     const h = team();

@@ -7,6 +7,7 @@ import {
   renderMessageMarker,
   repliedKey,
 } from "../../../protocol/index";
+import { itemRepoRef, repoSlug } from "../../repo";
 import {
   CommandError,
   currentPr,
@@ -192,7 +193,7 @@ async function send(
   try {
     await ctx.store.outbox.put({
       id,
-      repo: `${ctx.host}/${ref.repo}`,
+      repo: `${ctx.host}/${ref.repo}`.toLowerCase(),
       number: ref.number,
       to: thread.to,
       kind,
@@ -296,10 +297,17 @@ export async function reply(
       "refused",
       `item ${args.item} is not a crew request; answer it on GitHub`,
     );
+  const ref = itemRepoRef(entry.item);
+  if (!ref)
+    throw new CommandError(
+      "refused",
+      "the request's GitHub host is unknown; answer it on GitHub",
+    );
   const status = args.status ?? "answered";
   const body = messageBody({ kind: "reply", re: msgId, status }, from, text);
   guardKeywords("the reply", body);
-  await ctx.github.postComment(repo, thread, body);
+  const github = ref.host === ctx.host ? ctx.github : ctx.githubFor(ref.host);
+  await github.postComment(repoSlug(ref), thread, body);
   const atMs = ctx.clock.now();
   await ctx.store.kv
     .set(repliedKey(args.item), { status, re: msgId, atMs })

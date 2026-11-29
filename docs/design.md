@@ -202,14 +202,14 @@ A fallback never wakes. Missing context never broadens the search to another rep
 
 Conflicts, order findings and actionable dependency changes need a branch match.
 Other news, including stale findings, overlaps, ordinary comments and reviews,
-stays in the explicit views. The startup digest contains no inbox message bodies.
+stays in the explicit views. The startup digest contains no inbox message bodies and shows only conflicts and order findings relevant to the checkout.
 
 A session claims an item by creating `delivered/<id>`. Workers are never targets
 and never post. Replay is for the same session in matching context and never wakes.
 
 Automatic delivery expires after 14 days. Ordinary news expires from the local
-inbox at the same time. Unanswered addressed requests and undelivered matched
-replies stay available explicitly. Prune removes expired items before their
+inbox at the same time. Addressed requests without a terminal reply, including
+accepted requests, and undelivered matched replies stay available explicitly. Prune removes expired items before their
 claims and does not change GitHub or the sync cursors.
 
 ```mermaid

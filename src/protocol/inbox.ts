@@ -13,6 +13,17 @@ export function isDirectRequest(item: ItemEvent): boolean {
   );
 }
 
+/** Accepting a request is an acknowledgement, not a terminal reply. */
+export function replyIsTerminal(marker: unknown): boolean {
+  if (typeof marker !== "object" || marker === null || !("status" in marker))
+    return false;
+  return (
+    marker.status === "done" ||
+    marker.status === "answered" ||
+    marker.status === "declined"
+  );
+}
+
 export function keepExpiredItem(
   item: ItemEvent,
   claimed: boolean,

@@ -159,6 +159,7 @@ describe("crew-net write commands", () => {
       addressed: true,
       from: "maria",
       repo: REPO,
+      repoKey: `github.com/${REPO}`,
       thread: 10,
       event: "review",
       msgId: "k3f9",

@@ -6,7 +6,7 @@
 
 - Deliver direct requests and replies to one lead in the right checkout or repository. A repository fallback never wakes Claude, and unrelated sessions get no notification.
 - Keep ordinary GitHub activity and stale or overlapping radar findings in `/team` and the inbox. Startup context no longer includes inbox message bodies. Buffered messages do not follow a session to a different checkout.
-- Expire ordinary local inbox entries after 14 days, even if no session claimed them. Older unanswered requests and undelivered replies remain available through `crew-net inbox`. GitHub history is unchanged.
+- Expire ordinary local inbox entries after 14 days, even if no session claimed them. Older unanswered or accepted requests and undelivered replies remain available through `crew-net inbox`. GitHub history is unchanged.
 
 ## 0.4.0 - 2026-11-10
 

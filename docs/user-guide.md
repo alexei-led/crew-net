@@ -121,9 +121,9 @@ of the status line. A line that stays means something needs you; see
 `/team` opens the pane for the current repository. It reads the local store,
 refreshes every 30 s while open and when an item arrives, and leaves out empty
 sections. Run `crew-net inbox` to check all repositories, including older
-unanswered requests and undelivered replies.
+unanswered or accepted requests and undelivered replies.
 
-- **Needs you:** requests to you that you have not answered. Each has a number.
+- **Needs you:** requests to you without a terminal reply. Each has a number.
 - **New:** other unread items: replies, comments, reviews.
 - **Radar:** conflicts (red), other findings on your work, and PRs merged since
   you branched that touch your files.

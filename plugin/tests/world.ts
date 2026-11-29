@@ -447,6 +447,7 @@ export function inboxJson(extra: Record<string, unknown> = {}): string {
         event: "ask",
         from: "maria",
         repo: "doiteng/reflex",
+        host: "github.com",
         thread: 2318,
         text: "Does #2310 need the new users.tier column first?",
         ageMs: 12 * 60_000,

@@ -45,6 +45,7 @@ const request = (over: Partial<Request> = {}): Request => ({
   event: "ask",
   from: "maria",
   repo: "o/r",
+  host: "github.com",
   thread: 7,
   text: "does it need the column?",
   ageMs: 12 * 60_000,

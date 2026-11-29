@@ -12,7 +12,7 @@ import {
 import { cachedViewer, readSnapshot } from "./files";
 import { sameLogin } from "./items";
 import type { AppPorts } from "./ports";
-import { isRecord, refFromKey } from "./repo";
+import { isRecord, itemRepoRef, refFromKey, repoKey } from "./repo";
 import { beat, end } from "./session";
 import { runSync, SYNC_STATUS_KEY } from "./sync";
 
@@ -74,16 +74,14 @@ export async function deliverTo(
   for (const entry of await store.inbox.list()) {
     const { item, delivered: claim } = entry;
     const expiresAtMs = entry.receivedAtMs + RETENTION_MS;
-    if (
-      item.repoKey !== self.repo ||
-      expiresAtMs <= nowMs ||
-      options.sent?.has(item.id)
-    )
-      continue;
+    if (expiresAtMs <= nowMs || options.sent?.has(item.id)) continue;
     const direct = isDirectRequest(item);
     const repoFallback =
       direct || (item.kind === "message" && item.event === "reply");
     if (!repoFallback && !ACTIONABLE_EVENTS.has(item.event ?? "")) continue;
+    const itemRef = itemRepoRef(item);
+    // Legacy IDs identify their repo, but cannot grant a PR match or wake.
+    if (!itemRef || repoKey(itemRef) !== self.repo) continue;
     if (direct && (await store.kv.get(repliedKey(item.id))) !== undefined)
       continue;
     if (

@@ -203,7 +203,7 @@ async function commentItem(
     const request = (await store.outbox.list()).find(
       (r) =>
         r.id === marker.re &&
-        r.repo === repoKey &&
+        r.repo.toLowerCase() === repoKey &&
         r.number === comment.issueNumber &&
         sameLogin(r.to, comment.author),
     );

@@ -20,7 +20,7 @@ import {
 } from "./files";
 import { resolveRef, sameLogin } from "./items";
 import type { AppPorts } from "./ports";
-import { isRecord, refFromKey, repoKey, repoSlug } from "./repo";
+import { isRecord, itemRepoRef, refFromKey, repoKey, repoSlug } from "./repo";
 import { SYNC_STATUS_KEY } from "./sync";
 
 /** Older than this, the digest starts a sync in the background (design: Sync). */
@@ -46,6 +46,7 @@ export async function buildDigest(
   ports: AppPorts,
   ref: RepoRef,
   branch: string,
+  mode: "explicit" | "startup" = "explicit",
 ): Promise<DigestView> {
   const { store, clock } = ports;
   const nowMs = clock.now();
@@ -101,12 +102,15 @@ export async function buildDigest(
   }
 
   const key = repoKey(ref);
-  const inbox: InboxItem[] = (await store.inbox.list())
+  const inbox: InboxItem[] = (
+    mode === "startup" ? [] : await store.inbox.list()
+  )
     .filter(
       (e) =>
         !e.delivered &&
         e.item.kind === "message" &&
-        e.item.repoKey === key &&
+        itemRepoRef(e.item)?.host === ref.host &&
+        e.item.repo?.toLowerCase() === slug &&
         nowMs - e.receivedAtMs < RETENTION_MS,
     )
     .map((e) => ({
@@ -118,7 +122,7 @@ export async function buildDigest(
       atMs: e.receivedAtMs,
     }));
   const waiting: OpenRequest[] = (await store.outbox.list())
-    .filter((r) => r.repo === key)
+    .filter((r) => r.repo.toLowerCase() === key)
     .map((r) => ({
       to: r.to,
       kind: r.kind,
@@ -159,7 +163,20 @@ export async function buildDigest(
     me,
     myPrs,
     others,
-    findings: radar?.findings ?? [],
+    findings: (radar?.findings ?? []).filter(
+      (finding) =>
+        mode === "explicit" ||
+        ((finding.kind === "conflict" || finding.kind === "order") &&
+          branch !== "" &&
+          (finding.mine.pr === undefined
+            ? finding.mine.branch === branch
+            : pulls.some(
+                (p) =>
+                  p.number === finding.mine.pr &&
+                  !p.fork &&
+                  p.headRef === branch,
+              ))),
+    ),
     inbox,
     waiting,
     dependents,

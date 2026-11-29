@@ -576,6 +576,7 @@ function parseRequests(stdout) {
       event: r.event,
       from: clean(r.from, 39),
       repo: typeof r.repo === "string" ? r.repo : "",
+      ...typeof r.host === "string" && HOST.test(r.host) ? { host: r.host } : {},
       ...typeof r.thread === "number" && Number.isInteger(r.thread) ? { thread: r.thread } : {},
       text: typeof r.text === "string" ? r.text : "",
       ageMs: typeof r.ageMs === "number" ? r.ageMs : 0
@@ -726,11 +727,12 @@ function paneView(data, problem) {
   };
 }
 var REPO = /^[\w.-]+\/[\w.-]+$/;
+var HOST = /^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$/i;
 function detailView(r) {
   return {
     heading: `${GLYPH.needsYou} ${r.from} ${VERBS[r.event] ?? r.event} on ${where(r)} · ${formatAge(r.ageMs)}`,
     quote: clean(r.text, 600),
-    ...r.thread !== undefined && REPO.test(r.repo) ? { url: `https://github.com/${r.repo}/issues/${r.thread}` } : {},
+    ...r.thread !== undefined && r.thread > 0 && r.host && HOST.test(r.host) && REPO.test(r.repo) ? { url: `https://${r.host}/${r.repo}/issues/${r.thread}` } : {},
     canDecide: WORK_REQUESTS.has(r.event)
   };
 }
