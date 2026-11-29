@@ -84,6 +84,38 @@ test("a checkout switch invalidates buffered context and a held wake", async ($,
   expect((await userPrompt($, "back")).context).toBeUndefined();
 });
 
+test("a reply is acknowledged as shown only on a matching prompt", async ($, on) => {
+  const w = world(on, mock);
+  await start($, w);
+  await w.emit(
+    ask("reply-old", { event: "reply", addressed: false, wakeable: false }),
+  );
+  w.branch = "other";
+  expect((await userPrompt($, "on another branch")).context).toBeUndefined();
+  expect(acks(w)["reply-old"]).toBe("context");
+  w.branch = "main";
+  await w.emit(
+    ask("reply-shown", { event: "reply", addressed: false, wakeable: false }),
+  );
+  expect((await userPrompt($, "on the matching branch")).context).toHaveLength(
+    1,
+  );
+  expect(acks(w)["reply-shown"]).toBe("shown");
+});
+
+test("a draft started during checkout validation prevents a wake", async ($, on) => {
+  const w = world(on, mock);
+  await start($, w);
+  await goIdle(w);
+  w.duringScopeCheck = () => {
+    w.draft = "I am typing";
+  };
+  await w.emit(ask());
+  expect(w.submits).toHaveLength(0);
+  delete w.duringScopeCheck;
+  expect((await userPrompt($, "send my prompt")).context).toHaveLength(1);
+});
+
 test("a peer cannot close the frame with a forged end marker", async ($, on) => {
   const w = world(on, mock);
   await start($, w);

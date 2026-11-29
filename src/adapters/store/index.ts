@@ -34,10 +34,12 @@ import {
   decodeEvent,
   type ItemEvent,
   isDirectRequest,
+  isMatchedReply,
   keepExpiredItem,
   RETENTION_MS,
   repliedKey,
   replyIsTerminal,
+  shownKey,
 } from "../../protocol/index";
 
 export { RETENTION_MS } from "../../protocol/index";
@@ -768,15 +770,17 @@ export class FileStoreAdapter implements StorePort {
       const path = this.path("inbox", name);
       const entry = this.entryAt(path);
       if (!entry || now - entry.receivedAtMs < RETENTION_MS) continue;
-      const key = repliedKey(entry.item.id);
-      const replied =
-        isDirectRequest(entry.item) && replyIsTerminal(this.readKv(key));
-      if (keepExpiredItem(entry.item, entry.delivered !== undefined, replied))
-        continue;
+      const key = shownKey(entry.item.id);
+      const shown = isMatchedReply(entry.item) && this.readKv(key) === true;
+      const terminal =
+        isDirectRequest(entry.item) &&
+        replyIsTerminal(this.readKv(repliedKey(entry.item.id)));
+      if (keepExpiredItem(entry.item, shown, terminal)) continue;
       // Item first: a crash in between leaves an orphan claim, never a redelivery.
+      // Terminal reply markers stay: a later GitHub edit may replay the request ID.
       this.remove(path);
       this.remove(this.claimPath(entry.item.id));
-      if (replied) this.remove(this.kvPath(key));
+      if (shown) this.remove(this.kvPath(key));
     }
     for (const name of this.names(this.path("delivered"), HASHED)) {
       const path = this.path("delivered", name);

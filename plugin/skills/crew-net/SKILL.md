@@ -13,9 +13,8 @@ transport. The `crew-net` command is on the Bash PATH.
 
 ## Before you start work
 
-1. Read the crew-net digest in your context (or run `crew-net`). It lists your
-   PRs, others' open work, what merged since you branched, your inbox and the
-   requests you are waiting on.
+1. Read the startup digest for repository context. Run `crew-net` for the
+   full digest or `crew-net inbox` for messages that did not reach your prompt.
 2. Run `crew-net who <paths you expect to touch>`. If someone else's open work
    touches them, tell the developer before you start, and say whose and which PR.
 

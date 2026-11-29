@@ -13,7 +13,7 @@ Protocol: NDJSON on stdin and stdout, the events of
 | watch → mod | `item`   | An inbox item routed to and claimed by this session                                                                              |
 | watch → mod | `status` | A sync problem for the status line, sent when it changes (rate limit, auth). Empty text: healthy again. Never sent while healthy |
 | watch → mod | `error`  | A tick failed, or a line from the mod was not a valid event                                                                      |
-| mod → watch | `ack`    | What the mod did with an item; logged to `events.ndjson`                                                                         |
+| mod → watch | `ack`    | What the mod did with an item; `shown` confirms a reply reached a normal prompt                                                  |
 | mod → watch | `bye`    | The session ends: its heartbeat is removed and the watcher exits                                                                 |
 
 - Every 30 s while started: heartbeat (repo, branch and clone of the worktree),

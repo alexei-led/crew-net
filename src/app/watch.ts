@@ -6,8 +6,10 @@ import {
   type HelperEvent,
   type ItemEvent,
   isDirectRequest,
+  isMatchedReply,
   RETENTION_MS,
   repliedKey,
+  shownKey,
 } from "../protocol/index";
 import { cachedViewer, readSnapshot } from "./files";
 import { sameLogin } from "./items";
@@ -76,14 +78,15 @@ export async function deliverTo(
     const expiresAtMs = entry.receivedAtMs + RETENTION_MS;
     if (expiresAtMs <= nowMs || options.sent?.has(item.id)) continue;
     const direct = isDirectRequest(item);
-    const repoFallback =
-      direct || (item.kind === "message" && item.event === "reply");
+    const reply = isMatchedReply(item);
+    const repoFallback = direct || reply;
     if (!repoFallback && !ACTIONABLE_EVENTS.has(item.event ?? "")) continue;
     const itemRef = itemRepoRef(item);
     // Legacy IDs identify their repo, but cannot grant a PR match or wake.
     if (!itemRef || repoKey(itemRef) !== self.repo) continue;
     if (direct && (await store.kv.get(repliedKey(item.id))) !== undefined)
       continue;
+    if (reply && (await store.kv.get(shownKey(item.id))) === true) continue;
     if (
       claim &&
       (claim.sessionId !== sessionId ||
@@ -250,7 +253,16 @@ export class Watcher {
 
   /** The mod reports what it did with an item; logged for `crew-net stats`. */
   async ack(event: AckEvent): Promise<void> {
-    await this.ports.store.events.append({
+    const { store } = this.ports;
+    if (event.outcome === "shown") {
+      const entry = await store.inbox.get(event.id);
+      if (
+        entry?.delivered?.sessionId === this.sessionId &&
+        isMatchedReply(entry.item)
+      )
+        await store.kv.set(shownKey(event.id), true);
+    }
+    await store.events.append({
       type: "ack",
       id: event.id,
       session: this.sessionId,

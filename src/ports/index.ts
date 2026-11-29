@@ -362,7 +362,7 @@ export interface StorePort {
     /** Every logged event, oldest first (the rotated file, then the current one). Lines that are not JSON objects are skipped. */
     read(): Promise<JsonObject[]>;
   };
-  /** Remove items delivered 14 days ago, session files older than 14 days, stale recovery markers and orphan temp files. */
+  /** Apply inbox retention from first receipt (design: Delivery), and prune old session files, recovery markers and temp files. */
   prune(): Promise<void>;
 }
 

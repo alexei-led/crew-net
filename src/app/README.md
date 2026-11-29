@@ -91,8 +91,8 @@ becomes the notice `crew-net: rate-limited until HH:MM` in `sync:status`. The wa
 | `doctor(ports, probes, here)`     | `crew-net doctor`: checks, adoption level and next step (one live `GET /user`)  |
 
 A digest is `stale` when the repo has no snapshot or it is older than 3
-minutes. `crew-net reply` sets kv `replied:<item-id>`; such a request leaves
-"requests to you". Peer text in `inbox` and `who` output goes through
+minutes. `crew-net reply` records the request status. Accepted requests remain
+visible until a terminal reply. Peer text in `inbox` and `who` output goes through
 `core/digest` `clean` (quotes, control and bidi characters).
 
 ## Sessions and watcher

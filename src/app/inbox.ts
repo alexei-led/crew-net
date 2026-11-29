@@ -9,9 +9,12 @@ import type {
 } from "../ports/index";
 import {
   type ItemEvent,
+  isDirectRequest,
   type MessageMarker,
   parseMessageMarker,
   REQUEST_KINDS,
+  repliedKey,
+  replyIsTerminal,
 } from "../protocol/index";
 import { viewerOf } from "./files";
 import { ITEM_TEXT_MAX, iso, putItem, sameLogin } from "./items";
@@ -153,6 +156,11 @@ async function readThread(
   for (const comment of comments) {
     const read = await commentItem(store, host, me, thread, comment);
     if (!read) continue;
+    if (
+      isDirectRequest(read.item) &&
+      replyIsTerminal(await store.kv.get(repliedKey(read.item.id)))
+    )
+      continue;
     await putItem(store, read.item, clock.now());
     if (read.reply) await applyReply(store, read.reply, clock.now());
   }

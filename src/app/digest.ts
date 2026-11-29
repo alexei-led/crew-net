@@ -10,7 +10,13 @@ import {
   renderText,
 } from "../core/digest/index";
 import type { RepoRef } from "../ports/index";
-import { RETENTION_MS } from "../protocol/index";
+import {
+  isDirectRequest,
+  isMatchedReply,
+  RETENTION_MS,
+  repliedKey,
+  shownKey,
+} from "../protocol/index";
 import {
   cachedViewer,
   readDeps,
@@ -102,25 +108,31 @@ export async function buildDigest(
   }
 
   const key = repoKey(ref);
-  const inbox: InboxItem[] = (
-    mode === "startup" ? [] : await store.inbox.list()
-  )
-    .filter(
-      (e) =>
-        !e.delivered &&
-        e.item.kind === "message" &&
-        itemRepoRef(e.item)?.host === ref.host &&
-        e.item.repo?.toLowerCase() === slug &&
-        nowMs - e.receivedAtMs < RETENTION_MS,
-    )
-    .map((e) => ({
-      from: e.item.from ?? "crew-net",
-      kind: e.item.event ?? "comment",
-      repo: e.item.repo ?? slug,
-      ...(e.item.thread !== undefined ? { thread: e.item.thread } : {}),
-      text: e.item.text,
-      atMs: e.receivedAtMs,
-    }));
+  const inbox: InboxItem[] = [];
+  if (mode === "explicit")
+    for (const { item, delivered, receivedAtMs } of await store.inbox.list()) {
+      if (
+        item.kind !== "message" ||
+        itemRepoRef(item)?.host !== ref.host ||
+        item.repo?.toLowerCase() !== slug
+      )
+        continue;
+      const hidden = isMatchedReply(item)
+        ? (await store.kv.get(shownKey(item.id))) === true
+        : delivered !== undefined ||
+          nowMs - receivedAtMs >= RETENTION_MS ||
+          (isDirectRequest(item) &&
+            (await store.kv.get(repliedKey(item.id))) !== undefined);
+      if (!hidden)
+        inbox.push({
+          from: item.from ?? "crew-net",
+          kind: item.event ?? "comment",
+          repo: slug,
+          ...(item.thread !== undefined ? { thread: item.thread } : {}),
+          text: item.text,
+          atMs: receivedAtMs,
+        });
+    }
   const waiting: OpenRequest[] = (await store.outbox.list())
     .filter((r) => r.repo.toLowerCase() === key)
     .map((r) => ({

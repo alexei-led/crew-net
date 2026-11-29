@@ -1,6 +1,12 @@
 // src/protocol/events.ts
 var ITEM_KINDS = ["message", "finding", "digest"];
-var ACK_OUTCOMES = ["context", "band", "wake", "ignored"];
+var ACK_OUTCOMES = [
+  "context",
+  "band",
+  "wake",
+  "ignored",
+  "shown"
+];
 var SESSION_ROLES = ["lead", "worker"];
 function encodeEvent(event) {
   return JSON.stringify(event);
@@ -667,16 +673,14 @@ function paneView(data, problem) {
       }
     ] : []
   ];
-  const local = d.inbox.shown.filter((i) => i.thread.startsWith("#"));
-  const elsewhere = d.inbox.shown.length - local.length + d.inbox.hidden;
   const unread = [
-    ...local.filter((i) => !asked.has(`${i.from}|${i.thread.slice(1)}`)).map((i) => ({
+    ...d.inbox.shown.filter((i) => !REQUEST_KINDS.some((kind) => kind === i.kind) || !asked.has(`${i.from}|${i.thread.slice(1)}`)).map((i) => ({
       text: `${GLYPH.new} ${i.from} ${VERBS[i.kind] ?? i.kind} on ${i.thread} · ${formatAge(i.ageMs)}`,
       tone: "normal"
     })),
-    ...elsewhere > 0 ? [
+    ...d.inbox.hidden > 0 ? [
       {
-        text: `+${elsewhere} in other repos: crew-net inbox`,
+        text: `+${d.inbox.hidden} more: crew-net inbox`,
         tone: "dim"
       }
     ] : []
@@ -1021,10 +1025,16 @@ async function wake($, r, p) {
   if (!(await matchingPending($, r, [p]))?.length)
     return false;
   const token = nonce();
+  const activity = await signals($, await readSession($));
   const nowMs = await $.clock.now();
   let armed = false;
   await change($, (s) => {
-    armed = s.sessionId === r.hello.session && s.wake.token === null && s.wake.turnId === null && s.turnId === null && s.pending.some((x) => x.id === p.id);
+    armed = run === r && s.sessionId === r.hello.session && s.wake.token === null && s.wake.turnId === null && s.turnId === null && s.pending.some((x) => x.id === p.id) && decide({ kind: p.request, wakeable: p.wakeable }, {
+      ...activity,
+      ...lastTypingMs !== undefined ? { lastTypingMs } : {},
+      ...lastUserPromptMs !== undefined ? { lastUserPromptMs } : {},
+      ...s.lastWakeAtMs ? { lastWakeAtMs: s.lastWakeAtMs } : {}
+    }, r.settings, nowMs).includes("wake");
     if (!armed)
       return s;
     return {
@@ -1036,16 +1046,25 @@ async function wake($, r, p) {
   });
   if (!armed)
     return false;
-  await change($, bandEntry(p.id, "wake", `woke this session for ${p.ref}`, nowMs));
+  const wakeBand = bandEntry(p.id, "wake", `woke this session for ${p.ref}`, nowMs);
+  const status = await change($, (s) => run === r && s.wake.token === token ? wakeBand(s) : s);
+  if (run !== r || status.wake.token !== token) {
+    await change($, (s) => s.wake.token === token ? { ...s, wake: { ...INITIAL.wake } } : s);
+    return false;
+  }
   const undo = async (why) => {
     log($, `wake for ${p.id} ${why}`);
     const at = await $.clock.now();
-    await change($, (s) => s.wake.token === token ? {
-      ...s,
-      wake: { ...INITIAL.wake },
-      pending: [...s.pending, { ...p, wakeable: false }]
-    } : s);
-    await change($, bandEntry(p.id, "wake", `wake failed for ${p.ref} · next prompt`, at));
+    const failed = bandEntry(p.id, "wake", `wake failed for ${p.ref} · next prompt`, at);
+    await change($, (s) => {
+      if (s.wake.token !== token)
+        return s;
+      const cleared = { ...s, wake: { ...INITIAL.wake } };
+      return run === r ? failed({
+        ...cleared,
+        pending: [...s.pending, { ...p, wakeable: false }]
+      }) : cleared;
+    });
   };
   $.prompt.submit({ text: wakePrompt(p.framed, p.ref, token) }).then((result) => result.drop === undefined ? undefined : undo(`dropped: ${result.drop}`)).catch((error) => undo(`failed: ${String(error)}`)).catch(ignore);
   return true;
@@ -1071,7 +1090,10 @@ async function recheck($, r) {
   }
 }
 async function onItem($, r, event) {
+  const current = (s) => run === r && s.sessionId === r.hello.session;
   const s = await readSession($);
+  if (!current(s))
+    return;
   const prior = s.seen.find((x) => x.id === event.id);
   if (prior) {
     await send($, r, [{ type: "ack", id: event.id, outcome: prior.outcome }]);
@@ -1093,13 +1115,15 @@ async function onItem($, r, event) {
       ownPr: item.ownPr
     };
     const actions = decide({ kind: item.request, wakeable: item.wakeable }, await signals($, s), r.settings, nowMs);
-    await change($, (x) => ({ ...x, pending: [...x.pending, pending] }));
+    if (!current(await change($, (x) => current(x) ? { ...x, pending: [...x.pending, pending] } : x)))
+      return;
     outcome = actions.includes("wake") && await wake($, r, pending) ? "wake" : "context";
   }
-  await change($, (x) => ({
+  if (!current(await change($, (x) => current(x) ? {
     ...bandEntry(item.id, "item", bandText(item, outcome), nowMs, bandGlyph(item))(x),
     seen: [...x.seen, { id: item.id, outcome }].slice(-SEEN_KEEP)
-  }));
+  } : x)))
+    return;
   await send($, r, [{ type: "ack", id: item.id, outcome }]);
 }
 async function onLine($, r, line) {
@@ -1266,8 +1290,9 @@ async function followSession($) {
     return;
   const id = await $.session.id();
   const root = await $.session.root();
-  if (id === r.hello.session && root === r.root)
+  if (run !== r || id === r.hello.session && root === r.root)
     return;
+  stopWatcher();
   await change($, (s) => id !== s.sessionId ? { ...INITIAL, sessionId: id } : {
     ...s,
     pending: [],
@@ -1324,10 +1349,11 @@ function register(on, options) {
     await followSession($);
     if (e.command !== undefined)
       return next(e);
+    const r = run;
     const queued = (await readSession($)).pending;
-    if (!run || queued.length === 0)
+    if (!r || queued.length === 0)
       return next(e);
-    const matching = await matchingPending($, run, queued);
+    const matching = await matchingPending($, r, queued);
     if (!matching)
       return next(e);
     const result = await next(matching.length ? {
@@ -1337,11 +1363,16 @@ function register(on, options) {
     if (result.drop === undefined || matching.length !== queued.length) {
       const kept = new Set(result.drop === undefined ? [] : matching.map((p) => p.id));
       const ids = new Set(queued.filter((p) => !kept.has(p.id)).map((p) => p.id));
-      await change($, (s) => ({
+      await change($, (s) => run === r && s.sessionId === r.hello.session ? {
         ...s,
         pending: s.pending.filter((p) => !ids.has(p.id)),
         band: s.band.filter((b) => !(b.kind === "item" && ids.has(b.id)))
-      }));
+      } : s);
+    }
+    if (result.drop === undefined) {
+      const shown = matching.filter((p) => p.request === "reply").map((p) => ({ type: "ack", id: p.id, outcome: "shown" }));
+      if (shown.length)
+        await send($, r, shown);
     }
     return result;
   });

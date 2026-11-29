@@ -7,6 +7,7 @@ import {
   formatAge,
   TEXT_MAX,
 } from "../../src/core/digest/index";
+import { REQUEST_KINDS } from "../../src/protocol/index";
 
 /** The pane's id: `$.ui.open`, the render hook and the tests name it. */
 export const PANE_ID = "team";
@@ -249,25 +250,23 @@ export function paneView(
         ]
       : []),
   ];
-  // The digest lists unread items from every watched repo. A thread in another
-  // repo is `owner/repo#N`; here it is `#N`. The pane shows this repo's and
-  // counts the rest, so one noisy repo cannot fill it.
-  const local = d.inbox.shown.filter((i) => i.thread.startsWith("#"));
-  const elsewhere = d.inbox.shown.length - local.length + d.inbox.hidden;
   const unread: Line[] = [
-    // Unread items that are not open requests: replies, comments, reviews.
-    ...local
-      .filter((i) => !asked.has(`${i.from}|${i.thread.slice(1)}`))
+    ...d.inbox.shown
+      .filter(
+        (i) =>
+          !REQUEST_KINDS.some((kind) => kind === i.kind) ||
+          !asked.has(`${i.from}|${i.thread.slice(1)}`),
+      )
       .map(
         (i): Line => ({
           text: `${GLYPH.new} ${i.from} ${VERBS[i.kind] ?? i.kind} on ${i.thread} · ${formatAge(i.ageMs)}`,
           tone: "normal",
         }),
       ),
-    ...(elsewhere > 0
+    ...(d.inbox.hidden > 0
       ? [
           {
-            text: `+${elsewhere} in other repos: crew-net inbox`,
+            text: `+${d.inbox.hidden} more: crew-net inbox`,
             tone: "dim" as const,
           },
         ]

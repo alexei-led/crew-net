@@ -1,12 +1,12 @@
 /** An inbound item, as far as routing cares. */
 export interface RouteItem {
-  /** `owner/repo` of the thread the item sits on. */
+  /** `host/owner/repo` of the thread the item sits on. */
   repo: string;
   /** A direct request or matched reply may be delivered elsewhere in this repo. */
   repoFallback?: boolean;
   /** Head branch of the PR; absent for Issues and items without a thread. */
   branch?: string;
-  /** `owner/repo` of the PR head when it differs from `repo` (a fork). Fork branches are never checked out here. */
+  /** `host/owner/repo` of the PR head when it differs from `repo` (a fork). Fork branches are never checked out here. */
   headRepo?: string;
 }
 
@@ -16,7 +16,7 @@ export type SessionRole = "lead" | "worker";
 export interface LiveSession {
   id: string;
   role: SessionRole;
-  /** `owner/repo` of the session's working copy. */
+  /** `host/owner/repo` of the session's working copy. */
   repo: string;
   /** Path of the session's working copy. */
   worktree: string;
@@ -70,7 +70,7 @@ export function route(
   const pick = (candidates: LiveSession[], step: RouteStep): Route | null => {
     const session = mostRecent(candidates);
     return session
-      ? { session: session.id, step, wakeable: step !== "repo" }
+      ? { session: session.id, step, wakeable: step === "checkout" }
       : null;
   };
 

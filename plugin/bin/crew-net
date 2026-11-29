@@ -75,7 +75,13 @@ function findClosingKeywords(text) {
 }
 // src/protocol/events.ts
 var ITEM_KINDS = ["message", "finding", "digest"];
-var ACK_OUTCOMES = ["context", "band", "wake", "ignored"];
+var ACK_OUTCOMES = [
+  "context",
+  "band",
+  "wake",
+  "ignored",
+  "shown"
+];
 var SESSION_ROLES = ["lead", "worker"];
 function encodeEvent(event) {
   return JSON.stringify(event);
@@ -270,6 +276,8 @@ function mentionLine(login, text) {
 // src/protocol/inbox.ts
 var RETENTION_MS = 14 * 24 * 60 * 60 * 1000;
 var repliedKey = (itemId) => `replied:${itemId}`;
+var shownKey = (itemId) => `shown:${itemId}`;
+var isMatchedReply = (item) => item.kind === "message" && item.event === "reply";
 function isDirectRequest(item) {
   return item.kind === "message" && item.addressed && REQUEST_KINDS.some((kind) => kind === item.event);
 }
@@ -278,8 +286,8 @@ function replyIsTerminal(marker) {
     return false;
   return marker.status === "done" || marker.status === "answered" || marker.status === "declined";
 }
-function keepExpiredItem(item, claimed, replied) {
-  return isDirectRequest(item) && !replied || item.kind === "message" && item.event === "reply" && !claimed;
+function keepExpiredItem(item, shown, terminalReply) {
+  return isDirectRequest(item) && !terminalReply || isMatchedReply(item) && !shown;
 }
 // src/protocol/remote.ts
 function parseRepoIdentity(remote) {
@@ -3179,6 +3187,8 @@ async function readThread(ports, host, me, since, thread) {
     const read = await commentItem(store, host, me, thread, comment);
     if (!read)
       continue;
+    if (isDirectRequest(read.item) && replyIsTerminal(await store.kv.get(repliedKey(read.item.id))))
+      continue;
     await putItem(store, read.item, clock.now());
     if (read.reply)
       await applyReply(store, read.reply, clock.now());
@@ -3888,14 +3898,22 @@ async function buildDigest(ports, ref, branch, mode = "explicit") {
     });
   }
   const key = repoKey(ref);
-  const inbox = (mode === "startup" ? [] : await store.inbox.list()).filter((e) => !e.delivered && e.item.kind === "message" && itemRepoRef(e.item)?.host === ref.host && e.item.repo?.toLowerCase() === slug && nowMs - e.receivedAtMs < RETENTION_MS).map((e) => ({
-    from: e.item.from ?? "crew-net",
-    kind: e.item.event ?? "comment",
-    repo: e.item.repo ?? slug,
-    ...e.item.thread !== undefined ? { thread: e.item.thread } : {},
-    text: e.item.text,
-    atMs: e.receivedAtMs
-  }));
+  const inbox = [];
+  if (mode === "explicit")
+    for (const { item, delivered, receivedAtMs } of await store.inbox.list()) {
+      if (item.kind !== "message" || itemRepoRef(item)?.host !== ref.host || item.repo?.toLowerCase() !== slug)
+        continue;
+      const hidden = isMatchedReply(item) ? await store.kv.get(shownKey(item.id)) === true : delivered !== undefined || nowMs - receivedAtMs >= RETENTION_MS || isDirectRequest(item) && await store.kv.get(repliedKey(item.id)) !== undefined;
+      if (!hidden)
+        inbox.push({
+          from: item.from ?? "crew-net",
+          kind: item.event ?? "comment",
+          repo: slug,
+          ...item.thread !== undefined ? { thread: item.thread } : {},
+          text: item.text,
+          atMs: receivedAtMs
+        });
+    }
   const waiting = (await store.outbox.list()).filter((r) => r.repo.toLowerCase() === key).map((r) => ({
     to: r.to,
     kind: r.kind,
@@ -4421,6 +4439,11 @@ async function inboxView(store, nowMs, repo) {
     const terminal = replyIsTerminal(marker);
     if (direct && !terminal)
       toMe.push(line(e, ref));
+    if (isMatchedReply(e.item)) {
+      if (await store.kv.get(shownKey(e.item.id)) !== true)
+        unread.push(line(e, ref));
+      continue;
+    }
     if (!e.delivered && marker === undefined && (nowMs - e.receivedAtMs < RETENTION_MS || keepExpiredItem(e.item, false, terminal)))
       unread.push(line(e, ref));
   }
@@ -4581,7 +4604,7 @@ function route(item, sessions) {
   const inRepo = leads.filter((s) => same2(s.repo, item.repo));
   const pick = (candidates, step) => {
     const session = mostRecent(candidates);
-    return session ? { session: session.id, step, wakeable: step !== "repo" } : null;
+    return session ? { session: session.id, step, wakeable: step === "checkout" } : null;
   };
   const { branch } = item;
   const fromFork = item.headRepo !== undefined && !same2(item.headRepo, item.repo);
@@ -4667,13 +4690,16 @@ async function deliverTo(ports, sessionId, options) {
     if (expiresAtMs <= nowMs || options.sent?.has(item.id))
       continue;
     const direct = isDirectRequest(item);
-    const repoFallback = direct || item.kind === "message" && item.event === "reply";
+    const reply = isMatchedReply(item);
+    const repoFallback = direct || reply;
     if (!repoFallback && !ACTIONABLE_EVENTS.has(item.event ?? ""))
       continue;
     const itemRef = itemRepoRef(item);
     if (!itemRef || repoKey(itemRef) !== self.repo)
       continue;
     if (direct && await store.kv.get(repliedKey(item.id)) !== undefined)
+      continue;
+    if (reply && await store.kv.get(shownKey(item.id)) === true)
       continue;
     if (claim && (claim.sessionId !== sessionId || claim.scope?.worktree !== scope.worktree || claim.scope.branch !== scope.branch || nowMs - claim.atMs >= options.replayMs))
       continue;
@@ -4794,7 +4820,13 @@ class Watcher {
     }
   }
   async ack(event) {
-    await this.ports.store.events.append({
+    const { store } = this.ports;
+    if (event.outcome === "shown") {
+      const entry = await store.inbox.get(event.id);
+      if (entry?.delivered?.sessionId === this.sessionId && isMatchedReply(entry.item))
+        await store.kv.set(shownKey(event.id), true);
+    }
+    await store.events.append({
       type: "ack",
       id: event.id,
       session: this.sessionId,
@@ -7316,13 +7348,14 @@ class FileStoreAdapter {
       const entry = this.entryAt(path);
       if (!entry || now - entry.receivedAtMs < RETENTION_MS)
         continue;
-      const key = repliedKey(entry.item.id);
-      const replied = isDirectRequest(entry.item) && replyIsTerminal(this.readKv(key));
-      if (keepExpiredItem(entry.item, entry.delivered !== undefined, replied))
+      const key = shownKey(entry.item.id);
+      const shown = isMatchedReply(entry.item) && this.readKv(key) === true;
+      const terminal = isDirectRequest(entry.item) && replyIsTerminal(this.readKv(repliedKey(entry.item.id)));
+      if (keepExpiredItem(entry.item, shown, terminal))
         continue;
       this.remove(path);
       this.remove(this.claimPath(entry.item.id));
-      if (replied)
+      if (shown)
         this.remove(this.kvPath(key));
     }
     for (const name of this.names(this.path("delivered"), HASHED)) {

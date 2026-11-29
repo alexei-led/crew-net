@@ -7,7 +7,13 @@ import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
 // src/protocol/events.ts
 var ITEM_KINDS = ["message", "finding", "digest"];
-var ACK_OUTCOMES = ["context", "band", "wake", "ignored"];
+var ACK_OUTCOMES = [
+  "context",
+  "band",
+  "wake",
+  "ignored",
+  "shown"
+];
 var SESSION_ROLES = ["lead", "worker"];
 var isString = (value) => typeof value === "string";
 var isBoolean = (value) => typeof value === "boolean";

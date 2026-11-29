@@ -3,10 +3,12 @@ import type { JsonObject, RepoRef, StorePort } from "../ports/index";
 import {
   type ItemEvent,
   isDirectRequest,
+  isMatchedReply,
   keepExpiredItem,
   RETENTION_MS,
   repliedKey,
   replyIsTerminal,
+  shownKey,
 } from "../protocol/index";
 import { cachedViewer, readRadar, readSnapshot } from "./files";
 import { sameLogin } from "./items";
@@ -165,6 +167,11 @@ export async function inboxView(
       : undefined;
     const terminal = replyIsTerminal(marker);
     if (direct && !terminal) toMe.push(line(e, ref));
+    if (isMatchedReply(e.item)) {
+      if ((await store.kv.get(shownKey(e.item.id))) !== true)
+        unread.push(line(e, ref));
+      continue;
+    }
     if (
       !e.delivered &&
       marker === undefined &&

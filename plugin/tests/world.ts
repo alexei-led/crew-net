@@ -119,6 +119,7 @@ export interface World {
   digestJson: string;
   inboxJson: string;
   draft: string;
+  duringScopeCheck?: () => void;
   sessionId: string;
   /** What `$.session.root()` answers: `/cd` or a worktree move changes it. */
   root: string;
@@ -304,7 +305,8 @@ export function world(on: On, mock: Mock): World {
         w.sent.push(JSON.parse(l));
       return ran("");
     }
-    if (sub === "inbox" && action === "--scope")
+    if (sub === "inbox" && action === "--scope") {
+      w.duringScopeCheck?.();
       return ran(
         JSON.stringify({
           repoKey: "github.com/doiteng/reflex",
@@ -312,6 +314,7 @@ export function world(on: On, mock: Mock): World {
           branch: w.branch,
         }),
       );
+    }
     if (sub === "digest" || sub === "inbox" || sub === "sync") {
       w.reads.push(e.argv);
       return ran(

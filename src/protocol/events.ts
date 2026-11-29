@@ -1,8 +1,14 @@
 export const ITEM_KINDS = ["message", "finding", "digest"] as const;
 export type ItemKind = (typeof ITEM_KINDS)[number];
 
-/** What the mod did with an item. The helper removes the item from its inbox on any outcome. */
-export const ACK_OUTCOMES = ["context", "band", "wake", "ignored"] as const;
+/** What the mod did with an item. `shown` confirms a reply reached a normal prompt. */
+export const ACK_OUTCOMES = [
+  "context",
+  "band",
+  "wake",
+  "ignored",
+  "shown",
+] as const;
 export type AckOutcome = (typeof ACK_OUTCOMES)[number];
 
 interface Tagged<T extends string> {

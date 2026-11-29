@@ -198,19 +198,23 @@ Automatic delivery goes to at most one lead, in the item's GitHub repository
 (`host/owner/repo`). A verified branch match wins, then a lead in the clone
 that contains the matching worker checkout. Only an addressed crew request or a
 matched reply can fall back to the most recently active lead in the same repo.
-A fallback never wakes. Missing context never broadens the search to another repo.
+Only a direct request on the lead's own matching checkout can wake. Clone and
+repo fallbacks never wake. Missing context never broadens the search to another repo.
 
 Conflicts, order findings and actionable dependency changes need a branch match.
 Other news, including stale findings, overlaps, ordinary comments and reviews,
-stays in the explicit views. The startup digest contains no inbox message bodies and shows only conflicts and order findings relevant to the checkout.
+stays in the explicit views. The startup digest contains no inbox message
+bodies and shows only conflicts and order findings relevant to the checkout.
 
 A session claims an item by creating `delivered/<id>`. Workers are never targets
 and never post. Replay is for the same session in matching context and never wakes.
 
 Automatic delivery expires after 14 days. Ordinary news expires from the local
 inbox at the same time. Addressed requests without a terminal reply, including
-accepted requests, and undelivered matched replies stay available explicitly. Prune removes expired items before their
-claims and does not change GitHub or the sync cursors.
+accepted requests, stay available explicitly. So do matched replies until the
+mod confirms they reached a prompt. A claim alone does not make a reply read.
+Prune removes expired items before their claims and preserves the terminal reply
+marker so a comment edit cannot reopen a request. GitHub and cursors are unchanged.
 
 ```mermaid
 flowchart TD

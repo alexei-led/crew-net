@@ -100,7 +100,7 @@ describe("route", () => {
         session("lead1", { cloneRoot: "/w/reflex", lastActiveMs: 1 }),
         session("lead2", { cloneRoot: "/w/reflex-2", lastActiveMs: 50 }),
       ],
-      to("lead1", "clone"),
+      to("lead1", "clone", false),
     ],
     [
       "two leads in that clone: most recent",
@@ -110,7 +110,7 @@ describe("route", () => {
         session("a", { lastActiveMs: 1 }),
         session("b", { lastActiveMs: 2 }),
       ],
-      to("b", "clone"),
+      to("b", "clone", false),
     ],
     [
       "checkout beats clone",

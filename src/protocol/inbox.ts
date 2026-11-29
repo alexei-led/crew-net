@@ -4,6 +4,10 @@ import { REQUEST_KINDS } from "./message";
 export const RETENTION_MS = 14 * 24 * 60 * 60 * 1000;
 
 export const repliedKey = (itemId: string): string => `replied:${itemId}`;
+export const shownKey = (itemId: string): string => `shown:${itemId}`;
+
+export const isMatchedReply = (item: ItemEvent): boolean =>
+  item.kind === "message" && item.event === "reply";
 
 export function isDirectRequest(item: ItemEvent): boolean {
   return (
@@ -26,11 +30,11 @@ export function replyIsTerminal(marker: unknown): boolean {
 
 export function keepExpiredItem(
   item: ItemEvent,
-  claimed: boolean,
-  replied: boolean,
+  shown: boolean,
+  terminalReply: boolean,
 ): boolean {
   return (
-    (isDirectRequest(item) && !replied) ||
-    (item.kind === "message" && item.event === "reply" && !claimed)
+    (isDirectRequest(item) && !terminalReply) ||
+    (isMatchedReply(item) && !shown)
   );
 }

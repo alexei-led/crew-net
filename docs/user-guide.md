@@ -66,8 +66,9 @@ only. Make the check required yourself.
 ### Session start
 
 Each new session starts with a digest. The same happens after `/clear` and on
-resume. The model gets the digest as context. You see the same digest when you
-run `crew-net`, or in the `/team` pane ([below](#the-band-and-the-team-pane)):
+resume. Startup context omits inbox messages and routine radar findings.
+Run `crew-net` or open [`/team`](#the-band-and-the-team-pane) to see the full
+repository digest, for example:
 
 ```text
 crew-net · acme/app · feat/users-tier
@@ -170,8 +171,8 @@ opens above the prompt otherwise.
   prompt. Ordinary comments, reviews, overlaps and stale findings stay out of
   prompts. See [Delivery](design.md#delivery) for routing and expiry.
 - **Wake turns.** The session is idle when the prompt box is empty, nothing was
-  typed or sent for 10 minutes, and no turn runs. Only a direct request routed
-  through matching branch context can wake an idle session. The turn can read
+  typed or sent for 10 minutes, and no turn runs. Only a direct request for
+  the branch checked out in that lead session can wake it. The turn can read
   files and reply, but cannot edit, merge or push. At most one wake turn runs
   every 10 minutes. To stop wake turns, set `autoWake` to `off`.
 - **Merges.** Before `gh pr merge`, the hook asks GitHub whether every `depends-on`

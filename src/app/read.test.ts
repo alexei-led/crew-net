@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { FileStoreAdapter } from "../adapters/store/index";
+import { RETENTION_MS } from "../protocol/index";
 import { buildDigest, contextText, STALE_MS } from "./digest";
 import { type DoctorProbes, doctor } from "./doctor";
 import { snapshotPull, writeDeps, writeRadar, writeSnapshot } from "./files";
@@ -19,7 +20,7 @@ import {
   touches,
   who,
 } from "./views";
-import { deliverTo } from "./watch";
+import { deliverTo, Watcher } from "./watch";
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -473,30 +474,78 @@ describe("session registry", () => {
 });
 
 describe("delivery routing", () => {
-  test("routine radar findings stay out of prompts, including in other repositories", async () => {
+  test("routine radar stays out of prompts even with matching branch context", async () => {
     const w = world();
-    await w.store.sessions.beat({
-      sessionId: "lead",
-      pid: process.pid,
-      harness: "claude-code",
-      role: "lead",
-      worktree: "/work/b",
-      repo: "github.com/o/other",
-      branch: "main",
-    });
+    for (const [sessionId, repo] of [
+      ["lead", "github.com/o/r"],
+      ["other", "github.com/o/other"],
+    ] as const)
+      await w.store.sessions.beat({
+        sessionId,
+        repo,
+        pid: process.pid,
+        harness: "claude-code",
+        role: "lead",
+        worktree: `/work/${sessionId}`,
+        branch: "feature",
+      });
     const item = {
       type: "item",
       id: "old-radar",
       kind: "finding",
-      text: "stale finding",
+      text: "radar finding",
       addressed: false,
       repo: "o/r",
+      repoKey: "github.com/o/r",
+      branch: "feature",
       event: "stale",
     } as const;
     await w.store.inbox.put(item);
-    expect(await deliverTo(w.ports, "lead", { replayMs: 0 })).toEqual([]);
+    await w.store.inbox.put({ ...item, id: "urgent", event: "conflict" });
+    expect(await deliverTo(w.ports, "other", { replayMs: 0 })).toEqual([]);
+    expect(await deliverTo(w.ports, "lead", { replayMs: 0 })).toEqual([
+      expect.objectContaining({ id: "urgent", wakeable: false }),
+    ]);
     expect(await w.store.delivered.get(item.id)).toBeUndefined();
   });
+
+  test.each([false, true])(
+    "an unseen matched reply survives expiry (claimed=%s)",
+    async (claimed) => {
+      const w = await seeded();
+      const id = "reply-30";
+      await w.store.inbox.put({
+        type: "item",
+        id,
+        kind: "message",
+        event: "reply",
+        repo: "o/r",
+        repoKey: "github.com/o/r",
+        thread: 7,
+        from: "maria",
+        addressed: false,
+        text: "The answer survives",
+      });
+      if (claimed) await w.store.delivered.claim(id, "lead");
+      w.advance(RETENTION_MS);
+      await w.store.prune();
+      const entries = () => inboxView(w.store, w.clock.now());
+      expect((await entries()).unread).toEqual([
+        expect.objectContaining({ id, text: "The answer survives" }),
+      ]);
+      expect((await buildDigest(w.ports, REF, "feat/mine")).text).toContain(
+        "The answer survives",
+      );
+      const ack = { type: "ack", id, outcome: "shown" } as const;
+      await new Watcher(w.ports, "unrelated", () => {}).ack(ack);
+      expect((await entries()).unread).toHaveLength(1);
+      if (!claimed) await w.store.delivered.claim(id, "lead");
+      await new Watcher(w.ports, "lead", () => {}).ack(ack);
+      expect((await entries()).unread).toEqual([]);
+      await w.store.prune();
+      expect(await w.store.inbox.get(id)).toBeUndefined();
+    },
+  );
   test.each([
     ["clone root known -> clone step", "/work/a", "clone", ["lead-b"]],
     ["no clone root -> repo step", undefined, "repo", []],
@@ -558,7 +607,7 @@ describe("delivery routing", () => {
         expect(await deliverTo(w.ports, other, { replayMs: 0 })).toEqual([]);
       const items = await deliverTo(w.ports, "lead-a", { replayMs: 0 });
       expect(items.map((i) => ({ id: i.id, wakeable: i.wakeable }))).toEqual([
-        { id, wakeable: step === "clone" },
+        { id, wakeable: false },
       ]);
       expect(
         (await w.store.events.read()).find((e) => e.type === "delivery"),
