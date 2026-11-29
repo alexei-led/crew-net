@@ -15,13 +15,13 @@ logged (`sync-error` in `events.ndjson`) and the others still run; after a
 401 or SSO error the host's other GitHub jobs are skipped. A rate limit
 becomes the notice `crew-net: rate-limited until HH:MM` in `sync:status`. The watcher sends it to the mod without the `crew-net: ` prefix, and drops one that no sync refreshed for 15 minutes.
 
-| Job             | Name               | Does                                                                                                                   |
-| --------------- | ------------------ | ---------------------------------------------------------------------------------------------------------------------- |
-| Inbox           | `inbox:<host>`     | Notifications since the cursor; each kept thread's new comments (and reviews on PRs) become items                      |
-| Repo state      | `repo:<host/o/r>`  | Open PRs with parsed state blocks → `snapshot.json`; closes my requests whose thread closed or merged                  |
-| Fetch and radar | `radar:<host/o/r>` | `git fetch`, my work vs others' PRs and bare branches (same base) → findings; new ones become items, then `radar.json` |
-| Dependencies    | `deps`             | Reads each dependency of my PRs; `auto-merge-off`, `dependency-closed`, `unblocked`, `waits-on-you` items              |
-| Store prune     | `prune`            | Removes items delivered 14 days ago, dead session files, stale lock markers and orphan temp files                      |
+| Job             | Name               | Does                                                                                                                         |
+| --------------- | ------------------ | ---------------------------------------------------------------------------------------------------------------------------- |
+| Inbox           | `inbox:<host>`     | Notifications since the cursor; each kept thread's new comments (and reviews on PRs) become items                            |
+| Repo state      | `repo:<host/o/r>`  | Open PRs with parsed state blocks → `snapshot.json`; closes my requests whose thread closed or merged                        |
+| Fetch and radar | `radar:<host/o/r>` | `git fetch`, my work vs others' PRs and bare branches (same base) → findings; new ones become items, then `radar.json`       |
+| Dependencies    | `deps`             | Reads each dependency of my PRs; `auto-merge-off`, `dependency-closed`, `unblocked`, `waits-on-you` items                    |
+| Store prune     | `prune`            | Applies [inbox retention](../../docs/design.md#delivery) and removes dead sessions, stale lock markers and orphan temp files |
 
 - **Scope.** Active: the repo of a live session heartbeat, plus the
   command's own working copy. Watched: a session there in the last 14 days
@@ -91,8 +91,8 @@ becomes the notice `crew-net: rate-limited until HH:MM` in `sync:status`. The wa
 | `doctor(ports, probes, here)`     | `crew-net doctor`: checks, adoption level and next step (one live `GET /user`)  |
 
 A digest is `stale` when the repo has no snapshot or it is older than 3
-minutes. `crew-net reply` sets kv `replied:<item-id>`; such a request leaves
-"requests to you". Peer text in `inbox` and `who` output goes through
+minutes. `crew-net reply` records the request status. Accepted requests remain
+visible until a terminal reply. Peer text in `inbox` and `who` output goes through
 `core/digest` `clean` (quotes, control and bidi characters).
 
 ## Sessions and watcher

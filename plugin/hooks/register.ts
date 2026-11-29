@@ -126,6 +126,7 @@ let generation = 0;
 // Session signals in module variables: a reload loses them, and the load
 // time counts as activity, so a reload never wakes a session at once.
 let lastTypingMs: number | undefined;
+let activityVersion = 0;
 let lastUserPromptMs: number | undefined;
 /** The developer's last prompt, to tell their turn from an armed wake. */
 let lastComposerText: string | undefined;
@@ -207,15 +208,72 @@ async function signals($: Engine, s: CrewNetSession): Promise<SessionSignals> {
   return out;
 }
 
+/** Read live checkout identity before giving queued peer text to the model. */
+async function matchingPending(
+  $: Engine,
+  r: Run,
+  pending: CrewNetPending[],
+): Promise<CrewNetPending[] | undefined> {
+  if (!pending.length) return [];
+  try {
+    const result = await $.process.run([NODE, r.cli, "inbox", "--scope"], {
+      cwd: r.root,
+      timeoutMs: SEND_TIMEOUT_MS,
+    });
+    if (result.exitCode !== 0 || result.isStdoutTruncated || run !== r)
+      return undefined;
+    const scope = result.stdout.trim()
+      ? (JSON.parse(result.stdout) as Partial<CrewNetPending["delivery"]>)
+      : {};
+    const nowMs = await $.clock.now();
+    const sessionId = await $.session.id();
+    const root = await $.session.root();
+    if (run !== r || sessionId !== r.hello.session || root !== r.root)
+      return undefined;
+    return pending.filter(
+      ({ delivery }) =>
+        delivery &&
+        nowMs < delivery.expiresAtMs &&
+        delivery.repoKey === scope.repoKey &&
+        delivery.worktree === scope.worktree &&
+        delivery.branch === scope.branch,
+    );
+  } catch (error) {
+    log($, `cannot check inbox scope: ${String(error)}`);
+    return undefined;
+  }
+}
+
 /** Arms and submits a wake turn for `p`. The submit is never awaited: it queues behind a running turn. */
-async function wake($: Engine, p: CrewNetPending): Promise<boolean> {
+async function wake($: Engine, r: Run, p: CrewNetPending): Promise<boolean> {
+  if (!(await matchingPending($, r, [p]))?.length) return false;
   const token = nonce();
+  const activityBefore = activityVersion;
+  const activity = await signals($, await readSession($));
   const nowMs = await $.clock.now();
   let armed = false;
+  let previousWakeAtMs = 0;
   await change($, (s) => {
     armed =
-      s.wake.token === null && s.wake.turnId === null && s.turnId === null;
+      run === r &&
+      s.sessionId === r.hello.session &&
+      s.wake.token === null &&
+      s.wake.turnId === null &&
+      s.turnId === null &&
+      s.pending.some((x) => x.id === p.id) &&
+      decide(
+        { kind: p.request, wakeable: p.wakeable },
+        {
+          ...activity,
+          ...(lastTypingMs !== undefined ? { lastTypingMs } : {}),
+          ...(lastUserPromptMs !== undefined ? { lastUserPromptMs } : {}),
+          ...(s.lastWakeAtMs ? { lastWakeAtMs: s.lastWakeAtMs } : {}),
+        },
+        r.settings,
+        nowMs,
+      ).includes("wake");
     if (!armed) return s;
+    previousWakeAtMs = s.lastWakeAtMs;
     return {
       ...s,
       wake: { token, turnId: null, ref: p.ref, ownPr: p.ownPr },
@@ -224,27 +282,56 @@ async function wake($: Engine, p: CrewNetPending): Promise<boolean> {
     };
   });
   if (!armed) return false;
-  await change(
-    $,
-    bandEntry(p.id, "wake", `woke this session for ${p.ref}`, nowMs),
+  const wakeBand = bandEntry(
+    p.id,
+    "wake",
+    `woke this session for ${p.ref}`,
+    nowMs,
   );
-  // A wake that never starts gives the request back to the next prompt.
-  const undo = async (why: string): Promise<void> => {
-    log($, `wake for ${p.id} ${why}`);
-    const at = await $.clock.now();
+  const status = await change($, (s) =>
+    run === r && s.wake.token === token ? wakeBand(s) : s,
+  );
+  // Activity hooks stamp synchronously, so an edit or turn during the state
+  // write cancels a wake even before that hook's own state write lands.
+  if (
+    run !== r ||
+    status.wake.token !== token ||
+    activityVersion !== activityBefore
+  ) {
     await change($, (s) =>
       s.wake.token === token
         ? {
             ...s,
             wake: { ...INITIAL.wake },
-            pending: [...s.pending, { ...p, wakeable: false }],
+            lastWakeAtMs: previousWakeAtMs,
+            pending:
+              run === r ? [...s.pending, { ...p, wakeable: false }] : s.pending,
+            band: s.band.filter((b) => b.kind !== "wake" || b.id !== p.id),
           }
         : s,
     );
-    await change(
-      $,
-      bandEntry(p.id, "wake", `wake failed for ${p.ref} · next prompt`, at),
+    return false;
+  }
+  // A wake that never starts gives the request back to the next prompt.
+  const undo = async (why: string): Promise<void> => {
+    log($, `wake for ${p.id} ${why}`);
+    const at = await $.clock.now();
+    const failed = bandEntry(
+      p.id,
+      "wake",
+      `wake failed for ${p.ref} · next prompt`,
+      at,
     );
+    await change($, (s) => {
+      if (s.wake.token !== token) return s;
+      const cleared = { ...s, wake: { ...INITIAL.wake } };
+      return run === r
+        ? failed({
+            ...cleared,
+            pending: [...s.pending, { ...p, wakeable: false }],
+          })
+        : cleared;
+    });
   };
   void $.prompt
     .submit({ text: wakePrompt(p.framed, p.ref, token) })
@@ -259,10 +346,21 @@ async function wake($: Engine, p: CrewNetPending): Promise<boolean> {
 /** Re-decides held requests (design: Delivery: an ask held by a running turn or the cooldown wakes once those clear). */
 async function recheck($: Engine, r: Run): Promise<void> {
   const s = await readSession($);
-  const candidates = s.pending.filter((p) => p.wakeable);
+  const nowMs = await $.clock.now();
+  const expired = new Set(
+    s.pending
+      .filter((p) => !p.delivery || p.delivery.expiresAtMs <= nowMs)
+      .map((p) => p.id),
+  );
+  if (expired.size)
+    await change($, (state) => ({
+      ...state,
+      pending: state.pending.filter((p) => !expired.has(p.id)),
+      band: state.band.filter((b) => b.kind !== "item" || !expired.has(b.id)),
+    }));
+  const candidates = s.pending.filter((p) => p.wakeable && !expired.has(p.id));
   if (candidates.length === 0) return;
   const sig = await signals($, s);
-  const nowMs = await $.clock.now();
   for (const p of candidates) {
     const actions = decide(
       { kind: p.request, wakeable: p.wakeable },
@@ -270,15 +368,15 @@ async function recheck($: Engine, r: Run): Promise<void> {
       r.settings,
       nowMs,
     );
-    if (actions.includes("wake")) {
-      await wake($, p);
-      return;
-    }
+    if (actions.includes("wake") && (await wake($, r, p))) return;
   }
 }
 
 async function onItem($: Engine, r: Run, event: ItemEvent): Promise<void> {
+  const current = (s: CrewNetSession) =>
+    run === r && s.sessionId === r.hello.session;
   const s = await readSession($);
+  if (!current(s)) return;
   const prior = s.seen.find((x) => x.id === event.id);
   if (prior) {
     // A replay: the earlier ack did not reach the watcher.
@@ -289,10 +387,11 @@ async function onItem($: Engine, r: Run, event: ItemEvent): Promise<void> {
   const nowMs = await $.clock.now();
   let outcome: AckOutcome = "band";
   if (item.kind !== "digest") {
-    // The digest reached the model through the SessionStart hook; here it is band only.
+    if (!event.delivery || event.delivery.expiresAtMs <= nowMs) return;
     const pending: CrewNetPending = {
       id: item.id,
       framed: frame(item, nonce()),
+      delivery: event.delivery,
       request: item.request,
       wakeable: item.wakeable,
       ref: item.ref,
@@ -304,20 +403,42 @@ async function onItem($: Engine, r: Run, event: ItemEvent): Promise<void> {
       r.settings,
       nowMs,
     );
-    await change($, (x) => ({ ...x, pending: [...x.pending, pending] }));
+    if (
+      !current(
+        await change($, (x) =>
+          current(x) ? { ...x, pending: [...x.pending, pending] } : x,
+        ),
+      )
+    )
+      return;
     outcome =
-      actions.includes("wake") && (await wake($, pending)) ? "wake" : "context";
+      actions.includes("wake") && (await wake($, r, pending))
+        ? "wake"
+        : "context";
   }
-  await change($, (x) => ({
-    ...bandEntry(
-      item.id,
-      "item",
-      bandText(item, outcome),
-      nowMs,
-      bandGlyph(item),
-    )(x),
-    seen: [...x.seen, { id: item.id, outcome }].slice(-SEEN_KEEP),
-  }));
+  if (
+    !current(
+      await change($, (x) =>
+        current(x)
+          ? {
+              ...bandEntry(
+                item.id,
+                "item",
+                bandText(item, outcome),
+                nowMs,
+                bandGlyph(item),
+              )(x),
+              seen: x.seen.some(
+                (p) => p.id === item.id && p.outcome === "shown",
+              )
+                ? x.seen
+                : [...x.seen, { id: item.id, outcome }].slice(-SEEN_KEEP),
+            }
+          : x,
+      ),
+    )
+  )
+    return;
   await send($, r, [{ type: "ack", id: item.id, outcome }]);
 }
 
@@ -485,7 +606,9 @@ async function connect($: Engine, options: PluginOptions): Promise<void> {
     settings: { autoWake: settings.autoWake === "reply" },
   };
   if (repo !== undefined) hello.repo = repo;
-  await change($, (s) => ({ ...s, sessionId: session }));
+  await change($, (s) =>
+    s.sessionId === session ? s : { ...INITIAL, sessionId: session },
+  );
   lastTypingMs ??= await $.clock.now();
   startWatcher($, {
     gen: 0,
@@ -507,8 +630,17 @@ async function followSession($: Engine): Promise<void> {
   if (r === undefined) return;
   const id = await $.session.id();
   const root = await $.session.root();
-  if (id === r.hello.session && root === r.root) return;
-  if (id !== r.hello.session) await change($, (s) => ({ ...s, sessionId: id }));
+  if (run !== r || (id === r.hello.session && root === r.root)) return;
+  stopWatcher();
+  await change($, (s) =>
+    id !== s.sessionId
+      ? { ...INITIAL, sessionId: id }
+      : {
+          ...s,
+          pending: [],
+          band: s.band.filter((b) => b.kind !== "item"),
+        },
+  );
   const { stop: _old, repo: _repo, hello: _hello, ...rest } = r;
   const { repo: _helloRepo, ...base } = r.hello;
   // A new root may be another repo; the wake gate checks against it.
@@ -554,6 +686,7 @@ export function register(on: On, options: PluginOptions): void {
   });
 
   on("prompt.edit", ($, e, next) => {
+    ++activityVersion;
     // Per keystroke: never delay the edit.
     $.clock
       .now()
@@ -566,30 +699,67 @@ export function register(on: On, options: PluginOptions): void {
 
   on("prompt.submit", async ($, e, next) => {
     if (e.origin.kind !== "composer") return next(e);
+    ++activityVersion;
     lastUserPromptMs = await $.clock.now();
     lastComposerText = e.text;
     await followSession($);
     if (e.command !== undefined) return next(e);
+    const r = run;
     const queued = (await readSession($)).pending;
-    if (queued.length === 0) return next(e);
-    const result = await next({
-      ...e,
-      context: [...(e.context ?? []), ...queued.map((p) => p.framed)],
-    });
-    if (result.drop === undefined) {
-      const ids = new Set(queued.map((p) => p.id));
-      // The band announced these; the prompt has now carried them to Claude.
-      await change($, (s) => ({
-        ...s,
-        pending: s.pending.filter((p) => !ids.has(p.id)),
-        band: s.band.filter((b) => !(b.kind === "item" && ids.has(b.id))),
-      }));
+    if (!r || queued.length === 0) return next(e);
+    const matching = await matchingPending($, r, queued);
+    if (!matching) return next(e);
+    const result = await next(
+      matching.length
+        ? {
+            ...e,
+            context: [...(e.context ?? []), ...matching.map((p) => p.framed)],
+          }
+        : e,
+    );
+    const frames = new Set(
+      result.drop === undefined ? result.context : undefined,
+    );
+    const matchingIds = new Set(matching.map((p) => p.id));
+    const consumed = new Set(
+      queued
+        .filter((p) => !matchingIds.has(p.id) || frames.has(p.framed))
+        .map((p) => p.id),
+    );
+    const shown = matching
+      .filter((p) => p.request === "reply" && frames.has(p.framed))
+      .map((p) => ({ id: p.id, outcome: "shown" }) as const);
+    if (consumed.size) {
+      const shownIds = new Set(shown.map((p) => p.id));
+      await change($, (s) =>
+        run === r && s.sessionId === r.hello.session
+          ? {
+              ...s,
+              pending: s.pending.filter((p) => !consumed.has(p.id)),
+              band: s.band.filter(
+                (b) => !(b.kind === "item" && consumed.has(b.id)),
+              ),
+              // A failed send can be retried when the watcher replays this claim.
+              seen: [
+                ...s.seen.filter((p) => !shownIds.has(p.id)),
+                ...shown,
+              ].slice(-SEEN_KEEP),
+            }
+          : s,
+      );
     }
+    if (shown.length)
+      await send(
+        $,
+        r,
+        shown.map((p) => ({ type: "ack", ...p })),
+      );
     return result;
   });
 
   on("turn.start", async ($, e, next) => {
     if (e.agentId !== undefined) return next(e);
+    ++activityVersion;
     const ownPrompt =
       lastComposerText !== undefined && e.text === lastComposerText;
     if (ownPrompt) lastComposerText = undefined;

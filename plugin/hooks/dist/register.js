@@ -1,6 +1,12 @@
 // src/protocol/events.ts
 var ITEM_KINDS = ["message", "finding", "digest"];
-var ACK_OUTCOMES = ["context", "band", "wake", "ignored"];
+var ACK_OUTCOMES = [
+  "context",
+  "band",
+  "wake",
+  "ignored",
+  "shown"
+];
 var SESSION_ROLES = ["lead", "worker"];
 function encodeEvent(event) {
   return JSON.stringify(event);
@@ -54,13 +60,25 @@ function decodeEvent(line) {
       return malformed(`bad ${name}`);
   }
   if (type === "item") {
-    for (const name of ["from", "repo", "event", "msgId"]) {
+    for (const name of [
+      "from",
+      "repo",
+      "event",
+      "msgId",
+      "repoKey",
+      "branch"
+    ]) {
       if (fields[name] !== undefined && !isString(fields[name]))
         return malformed(`bad ${name}`);
     }
     if (fields.thread !== undefined && !isInt(fields.thread))
       return malformed("bad thread");
-    for (const name of ["wakeable", "ownPr"]) {
+    if (fields.delivery !== undefined) {
+      const delivery = fields.delivery;
+      if (!delivery || !isString(delivery.repoKey) || !isString(delivery.worktree) || !isString(delivery.branch) || !isInt(delivery.expiresAtMs))
+        return malformed("bad delivery");
+    }
+    for (const name of ["wakeable", "ownPr", "pull"]) {
       if (fields[name] !== undefined && !isBoolean(fields[name]))
         return malformed(`bad ${name}`);
     }
@@ -81,6 +99,9 @@ function decodeEvent(line) {
 var REQUEST_KINDS = ["ask", "review", "fix", "bug"];
 var LOGIN_PATTERN = "[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})";
 var LOGIN = new RegExp(`^${LOGIN_PATTERN}$`);
+
+// src/protocol/inbox.ts
+var RETENTION_MS = 14 * 24 * 60 * 60 * 1000;
 // src/protocol/state-block.ts
 var KNOWN_FIELDS = new Set(["state", "scope", "depends-on", "lead"]);
 // src/core/delivery/index.ts
@@ -561,6 +582,7 @@ function parseRequests(stdout) {
       event: r.event,
       from: clean(r.from, 39),
       repo: typeof r.repo === "string" ? r.repo : "",
+      ...typeof r.host === "string" && HOST.test(r.host) ? { host: r.host } : {},
       ...typeof r.thread === "number" && Number.isInteger(r.thread) ? { thread: r.thread } : {},
       text: typeof r.text === "string" ? r.text : "",
       ageMs: typeof r.ageMs === "number" ? r.ageMs : 0
@@ -651,16 +673,14 @@ function paneView(data, problem) {
       }
     ] : []
   ];
-  const local = d.inbox.shown.filter((i) => i.thread.startsWith("#"));
-  const elsewhere = d.inbox.shown.length - local.length + d.inbox.hidden;
   const unread = [
-    ...local.filter((i) => !asked.has(`${i.from}|${i.thread.slice(1)}`)).map((i) => ({
+    ...d.inbox.shown.filter((i) => !REQUEST_KINDS.some((kind) => kind === i.kind) || !asked.has(`${i.from}|${i.thread.slice(1)}`)).map((i) => ({
       text: `${GLYPH.new} ${i.from} ${VERBS[i.kind] ?? i.kind} on ${i.thread} · ${formatAge(i.ageMs)}`,
       tone: "normal"
     })),
-    ...elsewhere > 0 ? [
+    ...d.inbox.hidden > 0 ? [
       {
-        text: `+${elsewhere} in other repos: crew-net inbox`,
+        text: `+${d.inbox.hidden} more: crew-net inbox`,
         tone: "dim"
       }
     ] : []
@@ -711,11 +731,12 @@ function paneView(data, problem) {
   };
 }
 var REPO = /^[\w.-]+\/[\w.-]+$/;
+var HOST = /^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$/i;
 function detailView(r) {
   return {
     heading: `${GLYPH.needsYou} ${r.from} ${VERBS[r.event] ?? r.event} on ${where(r)} · ${formatAge(r.ageMs)}`,
     quote: clean(r.text, 600),
-    ...r.thread !== undefined && REPO.test(r.repo) ? { url: `https://github.com/${r.repo}/issues/${r.thread}` } : {},
+    ...r.thread !== undefined && r.thread > 0 && r.host && HOST.test(r.host) && REPO.test(r.repo) ? { url: `https://${r.host}/${r.repo}/issues/${r.thread}` } : {},
     canDecide: WORK_REQUESTS.has(r.event)
   };
 }
@@ -919,6 +940,7 @@ async function change($, fn) {
 var run;
 var generation = 0;
 var lastTypingMs;
+var activityVersion = 0;
 var lastUserPromptMs;
 var lastComposerText;
 var paneData;
@@ -978,14 +1000,47 @@ async function signals($, s) {
     out.lastWakeAtMs = s.lastWakeAtMs;
   return out;
 }
-async function wake($, p) {
+async function matchingPending($, r, pending) {
+  if (!pending.length)
+    return [];
+  try {
+    const result = await $.process.run([NODE, r.cli, "inbox", "--scope"], {
+      cwd: r.root,
+      timeoutMs: SEND_TIMEOUT_MS
+    });
+    if (result.exitCode !== 0 || result.isStdoutTruncated || run !== r)
+      return;
+    const scope = result.stdout.trim() ? JSON.parse(result.stdout) : {};
+    const nowMs = await $.clock.now();
+    const sessionId = await $.session.id();
+    const root = await $.session.root();
+    if (run !== r || sessionId !== r.hello.session || root !== r.root)
+      return;
+    return pending.filter(({ delivery }) => delivery && nowMs < delivery.expiresAtMs && delivery.repoKey === scope.repoKey && delivery.worktree === scope.worktree && delivery.branch === scope.branch);
+  } catch (error) {
+    log($, `cannot check inbox scope: ${String(error)}`);
+    return;
+  }
+}
+async function wake($, r, p) {
+  if (!(await matchingPending($, r, [p]))?.length)
+    return false;
   const token = nonce();
+  const activityBefore = activityVersion;
+  const activity = await signals($, await readSession($));
   const nowMs = await $.clock.now();
   let armed = false;
+  let previousWakeAtMs = 0;
   await change($, (s) => {
-    armed = s.wake.token === null && s.wake.turnId === null && s.turnId === null;
+    armed = run === r && s.sessionId === r.hello.session && s.wake.token === null && s.wake.turnId === null && s.turnId === null && s.pending.some((x) => x.id === p.id) && decide({ kind: p.request, wakeable: p.wakeable }, {
+      ...activity,
+      ...lastTypingMs !== undefined ? { lastTypingMs } : {},
+      ...lastUserPromptMs !== undefined ? { lastUserPromptMs } : {},
+      ...s.lastWakeAtMs ? { lastWakeAtMs: s.lastWakeAtMs } : {}
+    }, r.settings, nowMs).includes("wake");
     if (!armed)
       return s;
+    previousWakeAtMs = s.lastWakeAtMs;
     return {
       ...s,
       wake: { token, turnId: null, ref: p.ref, ownPr: p.ownPr },
@@ -995,37 +1050,60 @@ async function wake($, p) {
   });
   if (!armed)
     return false;
-  await change($, bandEntry(p.id, "wake", `woke this session for ${p.ref}`, nowMs));
-  const undo = async (why) => {
-    log($, `wake for ${p.id} ${why}`);
-    const at = await $.clock.now();
+  const wakeBand = bandEntry(p.id, "wake", `woke this session for ${p.ref}`, nowMs);
+  const status = await change($, (s) => run === r && s.wake.token === token ? wakeBand(s) : s);
+  if (run !== r || status.wake.token !== token || activityVersion !== activityBefore) {
     await change($, (s) => s.wake.token === token ? {
       ...s,
       wake: { ...INITIAL.wake },
-      pending: [...s.pending, { ...p, wakeable: false }]
+      lastWakeAtMs: previousWakeAtMs,
+      pending: run === r ? [...s.pending, { ...p, wakeable: false }] : s.pending,
+      band: s.band.filter((b) => b.kind !== "wake" || b.id !== p.id)
     } : s);
-    await change($, bandEntry(p.id, "wake", `wake failed for ${p.ref} · next prompt`, at));
+    return false;
+  }
+  const undo = async (why) => {
+    log($, `wake for ${p.id} ${why}`);
+    const at = await $.clock.now();
+    const failed = bandEntry(p.id, "wake", `wake failed for ${p.ref} · next prompt`, at);
+    await change($, (s) => {
+      if (s.wake.token !== token)
+        return s;
+      const cleared = { ...s, wake: { ...INITIAL.wake } };
+      return run === r ? failed({
+        ...cleared,
+        pending: [...s.pending, { ...p, wakeable: false }]
+      }) : cleared;
+    });
   };
   $.prompt.submit({ text: wakePrompt(p.framed, p.ref, token) }).then((result) => result.drop === undefined ? undefined : undo(`dropped: ${result.drop}`)).catch((error) => undo(`failed: ${String(error)}`)).catch(ignore);
   return true;
 }
 async function recheck($, r) {
   const s = await readSession($);
-  const candidates = s.pending.filter((p) => p.wakeable);
+  const nowMs = await $.clock.now();
+  const expired = new Set(s.pending.filter((p) => !p.delivery || p.delivery.expiresAtMs <= nowMs).map((p) => p.id));
+  if (expired.size)
+    await change($, (state) => ({
+      ...state,
+      pending: state.pending.filter((p) => !expired.has(p.id)),
+      band: state.band.filter((b) => b.kind !== "item" || !expired.has(b.id))
+    }));
+  const candidates = s.pending.filter((p) => p.wakeable && !expired.has(p.id));
   if (candidates.length === 0)
     return;
   const sig = await signals($, s);
-  const nowMs = await $.clock.now();
   for (const p of candidates) {
     const actions = decide({ kind: p.request, wakeable: p.wakeable }, sig, r.settings, nowMs);
-    if (actions.includes("wake")) {
-      await wake($, p);
+    if (actions.includes("wake") && await wake($, r, p))
       return;
-    }
   }
 }
 async function onItem($, r, event) {
+  const current = (s) => run === r && s.sessionId === r.hello.session;
   const s = await readSession($);
+  if (!current(s))
+    return;
   const prior = s.seen.find((x) => x.id === event.id);
   if (prior) {
     await send($, r, [{ type: "ack", id: event.id, outcome: prior.outcome }]);
@@ -1035,22 +1113,27 @@ async function onItem($, r, event) {
   const nowMs = await $.clock.now();
   let outcome = "band";
   if (item.kind !== "digest") {
+    if (!event.delivery || event.delivery.expiresAtMs <= nowMs)
+      return;
     const pending = {
       id: item.id,
       framed: frame(item, nonce()),
+      delivery: event.delivery,
       request: item.request,
       wakeable: item.wakeable,
       ref: item.ref,
       ownPr: item.ownPr
     };
     const actions = decide({ kind: item.request, wakeable: item.wakeable }, await signals($, s), r.settings, nowMs);
-    await change($, (x) => ({ ...x, pending: [...x.pending, pending] }));
-    outcome = actions.includes("wake") && await wake($, pending) ? "wake" : "context";
+    if (!current(await change($, (x) => current(x) ? { ...x, pending: [...x.pending, pending] } : x)))
+      return;
+    outcome = actions.includes("wake") && await wake($, r, pending) ? "wake" : "context";
   }
-  await change($, (x) => ({
+  if (!current(await change($, (x) => current(x) ? {
     ...bandEntry(item.id, "item", bandText(item, outcome), nowMs, bandGlyph(item))(x),
-    seen: [...x.seen, { id: item.id, outcome }].slice(-SEEN_KEEP)
-  }));
+    seen: x.seen.some((p) => p.id === item.id && p.outcome === "shown") ? x.seen : [...x.seen, { id: item.id, outcome }].slice(-SEEN_KEEP)
+  } : x)))
+    return;
   await send($, r, [{ type: "ack", id: item.id, outcome }]);
 }
 async function onLine($, r, line) {
@@ -1200,7 +1283,7 @@ async function connect($, options) {
   };
   if (repo !== undefined)
     hello.repo = repo;
-  await change($, (s) => ({ ...s, sessionId: session }));
+  await change($, (s) => s.sessionId === session ? s : { ...INITIAL, sessionId: session });
   lastTypingMs ??= await $.clock.now();
   startWatcher($, {
     gen: 0,
@@ -1217,10 +1300,14 @@ async function followSession($) {
     return;
   const id = await $.session.id();
   const root = await $.session.root();
-  if (id === r.hello.session && root === r.root)
+  if (run !== r || id === r.hello.session && root === r.root)
     return;
-  if (id !== r.hello.session)
-    await change($, (s) => ({ ...s, sessionId: id }));
+  stopWatcher();
+  await change($, (s) => id !== s.sessionId ? { ...INITIAL, sessionId: id } : {
+    ...s,
+    pending: [],
+    band: s.band.filter((b) => b.kind !== "item")
+  });
   const { stop: _old, repo: _repo, hello: _hello, ...rest } = r;
   const { repo: _helloRepo, ...base } = r.hello;
   const repo = root === r.root ? r.repo : repoFromRemote((await $.session.repo())?.remote ?? null) ?? "";
@@ -1259,6 +1346,7 @@ function register(on, options) {
     return next(e);
   });
   on("prompt.edit", ($, e, next) => {
+    ++activityVersion;
     $.clock.now().then((t) => {
       lastTypingMs = t;
     }).catch(ignore);
@@ -1267,31 +1355,47 @@ function register(on, options) {
   on("prompt.submit", async ($, e, next) => {
     if (e.origin.kind !== "composer")
       return next(e);
+    ++activityVersion;
     lastUserPromptMs = await $.clock.now();
     lastComposerText = e.text;
     await followSession($);
     if (e.command !== undefined)
       return next(e);
+    const r = run;
     const queued = (await readSession($)).pending;
-    if (queued.length === 0)
+    if (!r || queued.length === 0)
       return next(e);
-    const result = await next({
+    const matching = await matchingPending($, r, queued);
+    if (!matching)
+      return next(e);
+    const result = await next(matching.length ? {
       ...e,
-      context: [...e.context ?? [], ...queued.map((p) => p.framed)]
-    });
-    if (result.drop === undefined) {
-      const ids = new Set(queued.map((p) => p.id));
-      await change($, (s) => ({
+      context: [...e.context ?? [], ...matching.map((p) => p.framed)]
+    } : e);
+    const frames = new Set(result.drop === undefined ? result.context : undefined);
+    const matchingIds = new Set(matching.map((p) => p.id));
+    const consumed = new Set(queued.filter((p) => !matchingIds.has(p.id) || frames.has(p.framed)).map((p) => p.id));
+    const shown = matching.filter((p) => p.request === "reply" && frames.has(p.framed)).map((p) => ({ id: p.id, outcome: "shown" }));
+    if (consumed.size) {
+      const shownIds = new Set(shown.map((p) => p.id));
+      await change($, (s) => run === r && s.sessionId === r.hello.session ? {
         ...s,
-        pending: s.pending.filter((p) => !ids.has(p.id)),
-        band: s.band.filter((b) => !(b.kind === "item" && ids.has(b.id)))
-      }));
+        pending: s.pending.filter((p) => !consumed.has(p.id)),
+        band: s.band.filter((b) => !(b.kind === "item" && consumed.has(b.id))),
+        seen: [
+          ...s.seen.filter((p) => !shownIds.has(p.id)),
+          ...shown
+        ].slice(-SEEN_KEEP)
+      } : s);
     }
+    if (shown.length)
+      await send($, r, shown.map((p) => ({ type: "ack", ...p })));
     return result;
   });
   on("turn.start", async ($, e, next) => {
     if (e.agentId !== undefined)
       return next(e);
+    ++activityVersion;
     const ownPrompt = lastComposerText !== undefined && e.text === lastComposerText;
     if (ownPrompt)
       lastComposerText = undefined;

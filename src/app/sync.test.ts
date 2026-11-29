@@ -77,6 +77,8 @@ describe("inbox job", () => {
         addressed: true,
         from: "maria",
         repo: REPO,
+        repoKey: `github.com/${REPO}`,
+        pull: true,
         thread: 2,
         event: "ask",
         msgId: "k3f9",
@@ -211,7 +213,7 @@ describe("inbox job", () => {
       const w = world();
       await w.store.outbox.put({
         id: "k3f9",
-        repo: "github.com/o/r",
+        repo: "github.com/O/R",
         number: 2,
         to: "maria",
         kind: "review",
@@ -278,25 +280,51 @@ describe("inbox job", () => {
     expect(await w.store.outbox.list()).toEqual([]);
   });
 
-  test("a reply from someone else does not touch my request", async () => {
+  test.each([
+    ["eve", 2, "github.com/o/r"],
+    ["maria", 3, "github.com/o/r"],
+    ["maria", 2, "github.com/o/another"],
+  ] as const)(
+    "a reply must match sender, thread and repository (%s, %s, %s)",
+    async (sender, number, originalRepo) => {
+      const w = world();
+      await w.store.outbox.put({
+        id: "k3f9",
+        repo: originalRepo,
+        number,
+        to: "maria",
+        kind: "ask",
+        text: "q",
+        createdAtMs: START,
+        status: "open",
+      });
+      w.github.threads = [thread(2)];
+      w.github.comments.set(`${REPO}#2`, [
+        comment(
+          2,
+          11,
+          sender,
+          "<!-- crew-net:msg kind=reply re=k3f9 -->\n@me no",
+        ),
+      ]);
+      await w.sync();
+      expect(await w.store.outbox.list()).toHaveLength(1);
+      expect((await w.items())[0]?.event).toBe("comment");
+    },
+  );
+
+  test("an edit does not reopen a pruned terminally answered request", async () => {
     const w = world();
-    await w.store.outbox.put({
-      id: "k3f9",
-      repo: "github.com/o/r",
-      number: 2,
-      to: "maria",
-      kind: "ask",
-      text: "q",
-      createdAtMs: START,
-      status: "open",
+    await w.store.kv.set("replied:comment:github.com/o/r#2:11", {
+      status: "done",
     });
     w.github.threads = [thread(2)];
-    w.github.comments.set(`${REPO}#2`, [
-      comment(2, 11, "eve", "<!-- crew-net:msg kind=reply re=k3f9 -->\n@me no"),
-    ]);
+    w.github.comments.set(`${REPO}#2`, [comment(2, 11, "maria", ASK)]);
     await w.sync();
-    expect(await w.store.outbox.list()).toHaveLength(1);
-    expect((await w.items())[0]?.event).toBe("comment");
+    expect(await w.items()).toEqual([]);
+    expect(await w.store.cursors.get("thread:github.com/o/r#2")).toContain(
+      '"id":11',
+    );
   });
 
   test("reviews become items once; empty COMMENTED reviews are skipped", async () => {
@@ -1083,7 +1111,7 @@ describe("store maintenance", () => {
     w.advance(15 * DAY);
     const report = await w.sync();
     expect(report.jobs).toContainEqual({ job: "prune", outcome: "ran" });
-    expect((await w.items()).map((i) => i.id)).toEqual(["unclaimed"]);
+    expect(await w.items()).toEqual([]);
     w.advance(DAY - 1);
     expect((await w.sync()).jobs).toContainEqual({
       job: "prune",

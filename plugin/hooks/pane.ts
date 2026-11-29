@@ -7,6 +7,7 @@ import {
   formatAge,
   TEXT_MAX,
 } from "../../src/core/digest/index";
+import { REQUEST_KINDS } from "../../src/protocol/index";
 
 /** The pane's id: `$.ui.open`, the render hook and the tests name it. */
 export const PANE_ID = "team";
@@ -20,6 +21,7 @@ export interface Request {
   event: string;
   from: string;
   repo: string;
+  host?: string;
   thread?: number;
   text: string;
   ageMs: number;
@@ -91,6 +93,9 @@ export function parseRequests(stdout: string): Request[] {
       event: r.event,
       from: clean(r.from, 39),
       repo: typeof r.repo === "string" ? r.repo : "",
+      ...(typeof r.host === "string" && HOST.test(r.host)
+        ? { host: r.host }
+        : {}),
       ...(typeof r.thread === "number" && Number.isInteger(r.thread)
         ? { thread: r.thread }
         : {}),
@@ -245,25 +250,23 @@ export function paneView(
         ]
       : []),
   ];
-  // The digest lists unread items from every watched repo. A thread in another
-  // repo is `owner/repo#N`; here it is `#N`. The pane shows this repo's and
-  // counts the rest, so one noisy repo cannot fill it.
-  const local = d.inbox.shown.filter((i) => i.thread.startsWith("#"));
-  const elsewhere = d.inbox.shown.length - local.length + d.inbox.hidden;
   const unread: Line[] = [
-    // Unread items that are not open requests: replies, comments, reviews.
-    ...local
-      .filter((i) => !asked.has(`${i.from}|${i.thread.slice(1)}`))
+    ...d.inbox.shown
+      .filter(
+        (i) =>
+          !REQUEST_KINDS.some((kind) => kind === i.kind) ||
+          !asked.has(`${i.from}|${i.thread.slice(1)}`),
+      )
       .map(
         (i): Line => ({
           text: `${GLYPH.new} ${i.from} ${VERBS[i.kind] ?? i.kind} on ${i.thread} · ${formatAge(i.ageMs)}`,
           tone: "normal",
         }),
       ),
-    ...(elsewhere > 0
+    ...(d.inbox.hidden > 0
       ? [
           {
-            text: `+${elsewhere} in other repos: crew-net inbox`,
+            text: `+${d.inbox.hidden} more: crew-net inbox`,
             tone: "dim" as const,
           },
         ]
@@ -343,13 +346,18 @@ export interface DetailView {
 }
 
 const REPO = /^[\w.-]+\/[\w.-]+$/;
+const HOST = /^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$/i;
 
 export function detailView(r: Request): DetailView {
   return {
     heading: `${GLYPH.needsYou} ${r.from} ${VERBS[r.event] ?? r.event} on ${where(r)} · ${formatAge(r.ageMs)}`,
     quote: clean(r.text, 600),
-    ...(r.thread !== undefined && REPO.test(r.repo)
-      ? { url: `https://github.com/${r.repo}/issues/${r.thread}` }
+    ...(r.thread !== undefined &&
+    r.thread > 0 &&
+    r.host &&
+    HOST.test(r.host) &&
+    REPO.test(r.repo)
+      ? { url: `https://${r.host}/${r.repo}/issues/${r.thread}` }
       : {}),
     canDecide: WORK_REQUESTS.has(r.event),
   };

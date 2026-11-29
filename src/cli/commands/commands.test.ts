@@ -167,6 +167,8 @@ describe("inbox --claim", () => {
       addressed: true,
       from: "maria",
       repo: "o/r",
+      repoKey: "github.com/o/r",
+      pull: true,
       thread: 7,
       event: "review",
     });
@@ -210,6 +212,8 @@ describe("inbox --claim", () => {
       addressed: true,
       from: "maria",
       repo: "o/r",
+      repoKey: "github.com/o/r",
+      pull: true,
       thread: 7,
       event: "ask",
     });

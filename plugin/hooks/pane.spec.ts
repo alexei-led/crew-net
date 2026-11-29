@@ -45,6 +45,7 @@ const request = (over: Partial<Request> = {}): Request => ({
   event: "ask",
   from: "maria",
   repo: "o/r",
+  host: "github.com",
   thread: 7,
   text: "does it need the column?",
   ageMs: 12 * 60_000,
@@ -222,8 +223,8 @@ describe("paneView", () => {
   });
 });
 
-describe("paneView, other repos", () => {
-  test("unread items from other repos are counted, not listed", () => {
+describe("paneView, unread overflow", () => {
+  test("the ninth local item is counted as another unread item", () => {
     const item = (thread: string) => ({
       from: "erez",
       kind: "pr-review",
@@ -235,17 +236,16 @@ describe("paneView, other repos", () => {
       data({
         digest: digest({
           inbox: section(
-            [item("acme/other#9"), item("#3"), item("acme/other#10")],
-            2,
+            Array.from({ length: 8 }, (_, i) => item(`#${i + 1}`)),
+            1,
           ),
         }) as never,
       }),
       "",
     );
-    expect(v.sections.flatMap((x) => x.lines.map((l) => l.text))).toEqual([
-      "✉ erez reviews on #3 · 1m",
-      "+4 in other repos: crew-net inbox",
-    ]);
+    const lines = v.sections.flatMap((x) => x.lines.map((l) => l.text));
+    expect(lines).toHaveLength(9);
+    expect(lines.at(-1)).toBe("+1 more: crew-net inbox");
   });
 });
 

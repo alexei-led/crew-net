@@ -225,7 +225,7 @@ describe("inbox and delivery", () => {
     expect(await store.delivered.claim("comment:42", "s1")).toBe(true);
     now += 5;
     expect(await store.delivered.claim("comment:42", "s2")).toBe(false);
-    expect(await store.delivered.claim("comment:42", "s1")).toBe(true);
+    expect(await store.delivered.claim("comment:42", "s1")).toBe(false);
     expect((await open().inbox.get("comment:42"))?.delivered).toEqual({
       sessionId: "s1",
       atMs: T0,
@@ -243,13 +243,50 @@ describe("inbox and delivery", () => {
     expect(readdirSync(join(dir, "delivered"))).toHaveLength(1);
   }, 15_000);
 
-  test("prune removes delivered items after 14 days and keeps the rest", async () => {
+  test("prune expires unclaimed news but preserves an unanswered direct request", async () => {
     const store = open();
-    for (const id of ["old", "recent", "pending"])
-      await store.inbox.put(item(id));
+    await store.inbox.put(item("news"));
+    await store.inbox.put({
+      ...item("ask"),
+      kind: "message",
+      event: "ask",
+      addressed: true,
+    });
+    now = T0 + RETENTION_MS;
+    await store.prune();
+    expect((await store.inbox.list()).map((e) => e.item.id)).toEqual(["ask"]);
+  });
+
+  test.each(["accepted", "answered", "done", "declined"])(
+    "aged request with status %s is retained only while still open",
+    async (status) => {
+      const store = open();
+      await store.inbox.put({
+        ...item("review"),
+        kind: "message",
+        event: "review",
+        addressed: true,
+      });
+      await store.delivered.claim("review", "s1");
+      await store.kv.set("replied:review", { status });
+      now = T0 + RETENTION_MS;
+      await store.prune();
+      expect((await store.inbox.get("review")) !== undefined).toBe(
+        status === "accepted",
+      );
+      expect((await store.delivered.get("review")) !== undefined).toBe(
+        status === "accepted",
+      );
+    },
+  );
+
+  test("prune removes old news and orphan claims, not recent items", async () => {
+    const store = open();
+    await store.inbox.put(item("old"));
     await store.delivered.claim("old", "s1");
     await store.delivered.claim("orphan", "s1");
     now += 1000;
+    for (const id of ["recent", "pending"]) await store.inbox.put(item(id));
     await store.delivered.claim("recent", "s1");
     now = T0 + RETENTION_MS;
     await store.prune();

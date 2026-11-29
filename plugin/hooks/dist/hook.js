@@ -7,7 +7,13 @@ import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
 // src/protocol/events.ts
 var ITEM_KINDS = ["message", "finding", "digest"];
-var ACK_OUTCOMES = ["context", "band", "wake", "ignored"];
+var ACK_OUTCOMES = [
+  "context",
+  "band",
+  "wake",
+  "ignored",
+  "shown"
+];
 var SESSION_ROLES = ["lead", "worker"];
 var isString = (value) => typeof value === "string";
 var isBoolean = (value) => typeof value === "boolean";
@@ -36,6 +42,9 @@ var SHAPES = {
 // src/protocol/message.ts
 var LOGIN_PATTERN = "[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})";
 var LOGIN = new RegExp(`^${LOGIN_PATTERN}$`);
+
+// src/protocol/inbox.ts
+var RETENTION_MS = 14 * 24 * 60 * 60 * 1000;
 // src/protocol/state-block.ts
 var KNOWN_FIELDS = new Set(["state", "scope", "depends-on", "lead"]);
 // src/core/order/shell.ts

@@ -258,6 +258,7 @@ export interface InboxEntry {
 export interface DeliveryClaim {
   sessionId: string;
   atMs: number;
+  scope?: { worktree: string; branch: string };
 }
 
 export type SessionRole = "lead" | "worker";
@@ -305,8 +306,12 @@ export interface StorePort {
     list(): Promise<InboxEntry[]>;
   };
   delivered: {
-    /** Claim delivery. True when this session holds the claim, also on a repeat. */
-    claim(id: string, sessionId: string): Promise<boolean>;
+    /** Claim delivery. True only for the caller that creates the claim. */
+    claim(
+      id: string,
+      sessionId: string,
+      scope?: DeliveryClaim["scope"],
+    ): Promise<boolean>;
     get(id: string): Promise<DeliveryClaim | undefined>;
   };
   outbox: {
@@ -357,7 +362,7 @@ export interface StorePort {
     /** Every logged event, oldest first (the rotated file, then the current one). Lines that are not JSON objects are skipped. */
     read(): Promise<JsonObject[]>;
   };
-  /** Remove items delivered 14 days ago, session files older than 14 days, stale recovery markers and orphan temp files. */
+  /** Apply inbox retention from first receipt (design: Delivery), and prune old session files, recovery markers and temp files. */
   prune(): Promise<void>;
 }
 

@@ -1,4 +1,5 @@
 import type { JsonValue, RepoRef } from "../ports/index";
+import type { ItemEvent } from "../protocol/index";
 
 const SEGMENT = /^[A-Za-z0-9_.-]+$/;
 const isSegment = (part: string): boolean =>
@@ -28,6 +29,20 @@ export const repoSlug = (ref: RepoRef): string => `${ref.owner}/${ref.name}`;
 
 export const sameRepo = (a: string, b: string): boolean =>
   a.toLowerCase() === b.toLowerCase();
+
+/** Recover only identities written by sync, never infer the host from a checkout. */
+export function itemRepoRef(item: ItemEvent): RepoRef | undefined {
+  const legacy =
+    item.repoKey === undefined
+      ? /^(?:comment|review):([^#]+)#([1-9]\d*):\d+$/.exec(item.id)
+      : null;
+  const key =
+    item.repoKey ??
+    (Number(legacy?.[2]) === item.thread ? legacy?.[1] : undefined);
+  const ref = key && refFromKey(key);
+  if (ref && item.repo && sameRepo(repoSlug(ref), item.repo)) return ref;
+  return undefined;
+}
 
 /** Round-trip a typed value into the store's JSON type, dropping undefined fields. */
 export function toJson(value: unknown): JsonValue {

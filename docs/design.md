@@ -194,20 +194,34 @@ events.ndjson append-only log for `crew-net stats`
 
 ## Delivery
 
-Each inbound item goes to exactly one session on the laptop. The first match wins:
+Automatic delivery goes to at most one lead, in the item's GitHub repository
+(`host/owner/repo`). A verified branch match wins, then a lead in the clone
+that contains the matching worker checkout. Only an addressed crew request or a
+matched reply can fall back to the most recently active lead in the same repo.
+Only a direct request on the lead's own matching checkout can wake. Clone and
+repo fallbacks never wake. Missing context never broadens the search to another repo.
 
-1. The session whose working copy has the item's PR branch checked out.
-2. A session whose clone has that branch in another worktree (covers workers).
-3. The most recently active session in the same repo.
-4. The most recently active session in any repo. Shown, never woken.
-5. None. The item waits for the next session's digest.
+Conflicts, order findings and actionable dependency changes need a branch match.
+Other news, including stale findings, overlaps, ordinary comments and reviews,
+stays in the explicit views. The startup digest contains no inbox message
+bodies and shows only conflicts and order findings relevant to the checkout.
 
-A session claims an item by creating `delivered/<id>`. Workers are never targets and never post.
+A session claims an item by creating `delivered/<id>`. Workers are never targets
+and never post. Replay is for the same session in matching context and never wakes.
+
+Automatic delivery expires after 14 days. Ordinary news expires from the local
+inbox at the same time. Addressed requests without a terminal reply, including
+accepted requests, stay available explicitly. So do matched replies until the
+mod confirms they reached a prompt. A claim alone does not make a reply read.
+Without the mod, replies stay in the explicit inbox: the command hook cannot
+confirm delivery.
+Prune removes expired items before their claims and preserves the terminal reply
+marker so a comment edit cannot reopen a request. GitHub and cursors are unchanged.
 
 ```mermaid
 flowchart TD
     I["inbound item"]:::agent --> R{"route to<br/>one session?"}:::rule
-    R -- "none" --> W["wait for next digest"]:::muted
+    R -- "none" --> W["stay in the explicit inbox"]:::muted
     R -- "yes" --> A{"session active?<br/>typing, draft, prompt<br/>within 10 min, turn running"}:::rule
     A -- "yes" --> B1["band now<br/>inject with the next prompt"]:::store
     A -- "no, idle" --> K{"direct request?<br/>autoWake on?<br/>no wake in 10 min?"}:::rule

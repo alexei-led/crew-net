@@ -5,6 +5,7 @@ import {
   ask,
   BAND,
   bash,
+  DELIVERY,
   denied,
   goIdle,
   line,
@@ -69,6 +70,109 @@ test("an active session gets the item framed with the next prompt, once", async 
   expect(framed).toContain("Does #2310 need the new users.tier column first?");
   const second = await userPrompt($, "and then?");
   expect(second.context).toBeUndefined();
+});
+
+test("a checkout switch invalidates buffered context and a held wake", async ($, on) => {
+  const w = world(on, mock);
+  await start($, w);
+  await w.emit(ask());
+  w.branch = "other-branch";
+  await goIdle(w);
+  expect(w.submits).toHaveLength(0);
+  expect((await userPrompt($, "new topic")).context).toBeUndefined();
+  w.branch = "main";
+  expect((await userPrompt($, "back")).context).toBeUndefined();
+});
+
+test("a reply is acknowledged as shown only on a matching prompt", async ($, on) => {
+  const w = world(on, mock);
+  await start($, w);
+  await w.emit(
+    ask("reply-old", { event: "reply", addressed: false, wakeable: false }),
+  );
+  w.branch = "other";
+  expect((await userPrompt($, "on another branch")).context).toBeUndefined();
+  expect(acks(w)["reply-old"]).toBe("context");
+  w.branch = "main";
+  await w.emit(
+    ask("reply-shown", { event: "reply", addressed: false, wakeable: false }),
+  );
+  expect((await userPrompt($, "on the matching branch")).context).toHaveLength(
+    1,
+  );
+  expect(acks(w)["reply-shown"]).toBe("shown");
+});
+
+test("a removed reply frame stays pending and a shown acknowledgment survives replay", async ($, on) => {
+  const w = world(on, mock);
+  await start($, w);
+  const reply = ask("reply-c", {
+    event: "reply",
+    addressed: false,
+    wakeable: false,
+  });
+  await w.emit(reply);
+  w.stripContext = true;
+  expect(
+    (await userPrompt($, "other hook rewrites context")).context,
+  ).toBeUndefined();
+  expect(acks(w)["reply-c"]).toBe("context");
+  w.stripContext = false;
+  expect((await userPrompt($, "next prompt")).context).toHaveLength(1);
+  expect(acks(w)["reply-c"]).toBe("shown");
+  await w.emit(reply);
+  expect(w.sent.at(-1)).toEqual({
+    type: "ack",
+    id: "reply-c",
+    outcome: "shown",
+  });
+  expect((await userPrompt($, "no duplicate")).context).toBeUndefined();
+});
+
+test("activity during the final wake state write cancels an armed wake", async ($, on) => {
+  const w = world(on, mock);
+  let edited = false;
+  on(
+    "state.set",
+    { plugin: "crew-net", key: "session" },
+    async (_$, e, next) => {
+      if (
+        !edited &&
+        e.value.wake.token &&
+        e.value.band.some((b) => b.kind === "wake")
+      ) {
+        edited = true;
+        const prompt = $.prompt as unknown as {
+          edit: (event: Record<string, unknown>) => Promise<unknown>;
+        };
+        await prompt.edit({
+          origin: { kind: "composer" },
+          text: "typing",
+          cursor: 6,
+        });
+      }
+      return next(e);
+    },
+  );
+  await start($, w);
+  await goIdle(w);
+  await w.emit(ask());
+  expect(edited).toBe(true);
+  expect(w.submits).toHaveLength(0);
+  expect((await userPrompt($, "now send")).context).toHaveLength(1);
+});
+
+test("a draft started during checkout validation prevents a wake", async ($, on) => {
+  const w = world(on, mock);
+  await start($, w);
+  await goIdle(w);
+  w.duringScopeCheck = () => {
+    w.draft = "I am typing";
+  };
+  await w.emit(ask());
+  expect(w.submits).toHaveLength(0);
+  delete w.duringScopeCheck;
+  expect((await userPrompt($, "send my prompt")).context).toHaveLength(1);
 });
 
 test("a peer cannot close the frame with a forged end marker", async ($, on) => {
@@ -138,6 +242,7 @@ test("idle: a direct request starts one wake turn, not awaited, and it is acked"
       repo: "doiteng/reflex",
       text: "conflicts with maria #2318: users.yaml",
       addressed: false,
+      delivery: DELIVERY,
     }),
   );
   expect(acks(w)["f-1"]).toBe("context");

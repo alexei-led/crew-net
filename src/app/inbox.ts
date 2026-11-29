@@ -9,9 +9,12 @@ import type {
 } from "../ports/index";
 import {
   type ItemEvent,
+  isDirectRequest,
   type MessageMarker,
   parseMessageMarker,
   REQUEST_KINDS,
+  repliedKey,
+  replyIsTerminal,
 } from "../protocol/index";
 import { viewerOf } from "./files";
 import { ITEM_TEXT_MAX, iso, putItem, sameLogin } from "./items";
@@ -151,8 +154,13 @@ async function readThread(
   };
   const comments = await github.listThreadComments(repo, number, after);
   for (const comment of comments) {
-    const read = await commentItem(store, host, me, repo, comment);
+    const read = await commentItem(store, host, me, thread, comment);
     if (!read) continue;
+    if (
+      isDirectRequest(read.item) &&
+      replyIsTerminal(await store.kv.get(repliedKey(read.item.id)))
+    )
+      continue;
     await putItem(store, read.item, clock.now());
     if (read.reply) await applyReply(store, read.reply, clock.now());
   }
@@ -178,9 +186,11 @@ async function commentItem(
   store: StorePort,
   host: string,
   me: string,
-  repo: string,
+  thread: NotificationThread,
   comment: IssueComment,
 ): Promise<ReadComment | undefined> {
+  const { repo, kind } = thread;
+  const repoKey = `${host}/${repo.toLowerCase()}`;
   if (sameLogin(comment.author, me) || isBotLogin(comment.author))
     return undefined;
   const parsed = parseMessageMarker(comment.body);
@@ -199,7 +209,11 @@ async function commentItem(
     addressed = mentions(visible, me);
   } else if (marker?.kind === "reply") {
     const request = (await store.outbox.list()).find(
-      (r) => r.id === marker.re && sameLogin(r.to, comment.author),
+      (r) =>
+        r.id === marker.re &&
+        r.repo.toLowerCase() === repoKey &&
+        r.number === comment.issueNumber &&
+        sameLogin(r.to, comment.author),
     );
     if (request) {
       event = "reply";
@@ -214,6 +228,8 @@ async function commentItem(
     addressed,
     from: comment.author,
     repo,
+    repoKey,
+    pull: kind === "pull",
     thread: comment.issueNumber,
     event,
     ...(marker && isRequest(marker) && marker.id !== undefined
@@ -304,6 +320,8 @@ async function readReviews(
         addressed: false,
         from: review.author,
         repo,
+        repoKey: `${host}/${repo.toLowerCase()}`,
+        pull: true,
         thread: number,
         event: "pr-review",
       },

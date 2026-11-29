@@ -84,8 +84,9 @@ the watcher again. Restarts use a backoff from 1 s, doubled up to 60 s. Only a r
 of 60 s or more resets the backoff. `ready` does not reset it.
 
 The mod acks an item through `crew-net watch send --session <id>`. It dedupes items
-by id. A replayed item is acked again and delivered once. The delivery rules are in
-[src/core/delivery/README.md](../src/core/delivery/README.md).
+by id. Before a wake or a normal prompt, the mod verifies that queued text
+still belongs to the current checkout. See [Delivery](../docs/design.md#delivery)
+for routing, replay and expiry.
 
 During a wake turn, every tool call passes the `core/trust` gate. The same holds
 for a turn in which a wake is armed. That turn is not the developer's own prompt. The allowlist is in

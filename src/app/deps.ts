@@ -74,7 +74,12 @@ export async function depsJob(
       const before = previous.prs[key];
       const open = deps.filter((d) => statuses[d.key] === "open");
       const allKnown = deps.every((d) => statuses[d.key] !== undefined);
-      const base = { repo: slug, thread: pr.number };
+      const base = {
+        repo: slug,
+        repoKey: `${ref.host}/${slug}`,
+        thread: pr.number,
+        pull: true,
+      };
       let autoMergeOff = false;
       if (pr.autoMerge && open.length > 0) {
         try {
@@ -154,6 +159,7 @@ export async function depsJob(
         const [depRepo] = dep.key.split("#");
         await put({
           repo: depRepo ?? slug,
+          repoKey: `${ref.host}/${depRepo ?? slug}`,
           thread: dep.number,
           id,
           from: pr.author,

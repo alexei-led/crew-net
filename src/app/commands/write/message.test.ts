@@ -1,10 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import { GitHubAdapter } from "../../../adapters/github/index";
+import { repliedKey } from "../../../protocol/index";
 import { BRANCH, harness, ME, pull, REPO, refusal } from "./fixtures/fakes";
 import {
   ask,
   type CommandError,
-  REPLIED_KEY_PREFIX,
   renderReply,
   renderSend,
   reply,
@@ -330,6 +330,7 @@ function inboundAsk(over: Record<string, unknown> = {}) {
     addressed: true,
     from: "maria",
     repo: REPO,
+    repoKey: `github.com/${REPO}`,
     thread: 10,
     event: "ask",
     msgId: "k3f9",
@@ -366,12 +367,41 @@ describe("reply (design: Protocol on GitHub, Protocol on GitHub)", () => {
       re: "k3f9",
       status: marked,
     });
-    expect(h.store.values.get(`${REPLIED_KEY_PREFIX}c-1`)).toEqual({
+    expect(h.store.values.get(repliedKey("c-1"))).toEqual({
       status: marked,
       re: "k3f9",
       atMs: 1_000_000,
     });
   });
+
+  test.each(["stored", "legacy"])(
+    "reply uses the %s inbox host, not the checkout host",
+    async (kind) => {
+      const h = team();
+      const target = team();
+      const id = `comment:ghe.example/${REPO}#10:1`;
+      h.store.addInbox(
+        inboundAsk({
+          id,
+          repoKey: kind === "stored" ? `ghe.example/${REPO}` : undefined,
+        }),
+      );
+      await reply(
+        {
+          ...h.ctx,
+          githubFor: (host) => {
+            expect(host).toBe("ghe.example");
+            return target.github;
+          },
+        },
+        { item: id, text: "ok" },
+      );
+      expect(target.github.comments).toEqual([
+        expect.objectContaining({ repo: REPO, number: 10 }),
+      ]);
+      expect(h.github.comments).toEqual([]);
+    },
+  );
 
   test("output never echoes the peer's text", async () => {
     const h = team();
@@ -412,6 +442,13 @@ describe("reply (design: Protocol on GitHub, Protocol on GitHub)", () => {
       { thread: undefined },
       "refused",
       "is not a crew request",
+    ],
+    [
+      "an item with an ambiguous host",
+      "c-1",
+      { repoKey: undefined },
+      "refused",
+      "GitHub host is unknown",
     ],
   ] as const)("refuses %s", async (_n, item, over, code, message) => {
     const h = team();

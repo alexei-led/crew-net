@@ -15,8 +15,12 @@ const session = (id: string, over: Partial<LiveSession> = {}): LiveSession => ({
   ...over,
 });
 
-const onPr: RouteItem = { repo: REPO, thread: 2310, branch: "feat/users" };
-const onIssue: RouteItem = { repo: REPO, thread: 42 };
+const onPr: RouteItem = {
+  repo: REPO,
+  branch: "feat/users",
+  repoFallback: true,
+};
+const onIssue: RouteItem = { repo: REPO, repoFallback: true };
 
 const to = (id: string, step: string, wakeable = true): Route =>
   ({ session: id, step, wakeable }) as Route;
@@ -59,7 +63,7 @@ describe("route", () => {
         session("a", { repo: OTHER, branch: "feat/users", lastActiveMs: 9 }),
         session("b", { lastActiveMs: 1 }),
       ],
-      to("b", "repo"),
+      to("b", "repo", false),
     ],
     [
       "repo match is case-insensitive",
@@ -74,7 +78,7 @@ describe("route", () => {
         session("a", { branch: "main", lastActiveMs: 1 }),
         session("b", { branch: "dev", lastActiveMs: 5 }),
       ],
-      to("b", "repo"),
+      to("b", "repo", false),
     ],
     [
       "head repo equal to the repo is not a fork",
@@ -96,7 +100,7 @@ describe("route", () => {
         session("lead1", { cloneRoot: "/w/reflex", lastActiveMs: 1 }),
         session("lead2", { cloneRoot: "/w/reflex-2", lastActiveMs: 50 }),
       ],
-      to("lead1", "clone"),
+      to("lead1", "clone", false),
     ],
     [
       "two leads in that clone: most recent",
@@ -106,7 +110,7 @@ describe("route", () => {
         session("a", { lastActiveMs: 1 }),
         session("b", { lastActiveMs: 2 }),
       ],
-      to("b", "clone"),
+      to("b", "clone", false),
     ],
     [
       "checkout beats clone",
@@ -131,7 +135,7 @@ describe("route", () => {
         session("b", { lastActiveMs: 5 }),
         session("c", { repo: OTHER, lastActiveMs: 99 }),
       ],
-      to("b", "repo"),
+      to("b", "repo", false),
     ],
     [
       "Issue (no branch): most recent lead in the repo",
@@ -140,19 +144,29 @@ describe("route", () => {
         session("a", { branch: "feat/users", lastActiveMs: 1 }),
         session("b", { lastActiveMs: 5 }),
       ],
-      to("b", "repo"),
+      to("b", "repo", false),
     ],
-    // 4. any
     [
-      "no lead in the repo: most recent lead anywhere, not wakeable",
+      "no lead in the repo: wait in the inbox",
       onPr,
       [
         session("a", { repo: OTHER, lastActiveMs: 1 }),
         session("b", { repo: "x/y", lastActiveMs: 7 }),
       ],
-      to("b", "any", false),
+      none,
     ],
-    // 5. none
+    [
+      "branch-only news does not fall back",
+      { ...onPr, repoFallback: false },
+      [session("a")],
+      none,
+    ],
+    [
+      "equal repo slugs on different hosts do not match",
+      { repo: "git.example.com/o/r", repoFallback: true },
+      [session("a", { repo: "github.com/o/r" })],
+      none,
+    ],
     ["no sessions", onPr, [], none],
     [
       "only workers, even with the branch checked out",
@@ -172,7 +186,7 @@ describe("route", () => {
       branch: "feat/users",
       lastActiveMs: 1_000,
     });
-    for (const item of [onPr, onIssue, { repo: OTHER }]) {
+    for (const item of [onPr, onIssue]) {
       expect(route(item, [worker, session("a")]).session).toBe("a");
     }
   });
