@@ -264,6 +264,21 @@ describe("watch", () => {
     expect((await w.store.delivered.get(ask.id))?.sessionId).toBe("sb");
   });
 
+  test("only the watcher claims replies because it can confirm prompt delivery", async () => {
+    const w = await twoSessions();
+    const out: HelperEvent[] = [];
+    const watcher = new Watcher(w.ports, "sb", (e) => out.push(e));
+    await watcher.start(hello("sb", "/work/b"));
+    const answer = { ...ask, id: "answer", event: "reply", addressed: false };
+    await w.store.inbox.put(answer);
+    expect(await deliverTo(w.ports, "sb", { replayMs: 0 })).toEqual([]);
+    expect(await w.store.delivered.get(answer.id)).toBeUndefined();
+    await watcher.tick();
+    expect(out.filter((e) => e.type === "item")).toEqual([
+      expect.objectContaining({ id: answer.id, wakeable: false }),
+    ]);
+  });
+
   test("a watcher never replays an item the prompt hook claimed", async () => {
     const w = await twoSessions();
     const out: HelperEvent[] = [];

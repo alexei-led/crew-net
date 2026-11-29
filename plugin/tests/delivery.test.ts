@@ -103,6 +103,65 @@ test("a reply is acknowledged as shown only on a matching prompt", async ($, on)
   expect(acks(w)["reply-shown"]).toBe("shown");
 });
 
+test("a removed reply frame stays pending and a shown acknowledgment survives replay", async ($, on) => {
+  const w = world(on, mock);
+  await start($, w);
+  const reply = ask("reply-c", {
+    event: "reply",
+    addressed: false,
+    wakeable: false,
+  });
+  await w.emit(reply);
+  w.stripContext = true;
+  expect(
+    (await userPrompt($, "other hook rewrites context")).context,
+  ).toBeUndefined();
+  expect(acks(w)["reply-c"]).toBe("context");
+  w.stripContext = false;
+  expect((await userPrompt($, "next prompt")).context).toHaveLength(1);
+  expect(acks(w)["reply-c"]).toBe("shown");
+  await w.emit(reply);
+  expect(w.sent.at(-1)).toEqual({
+    type: "ack",
+    id: "reply-c",
+    outcome: "shown",
+  });
+  expect((await userPrompt($, "no duplicate")).context).toBeUndefined();
+});
+
+test("activity during the final wake state write cancels an armed wake", async ($, on) => {
+  const w = world(on, mock);
+  let edited = false;
+  on(
+    "state.set",
+    { plugin: "crew-net", key: "session" },
+    async (_$, e, next) => {
+      if (
+        !edited &&
+        e.value.wake.token &&
+        e.value.band.some((b) => b.kind === "wake")
+      ) {
+        edited = true;
+        const prompt = $.prompt as unknown as {
+          edit: (event: Record<string, unknown>) => Promise<unknown>;
+        };
+        await prompt.edit({
+          origin: { kind: "composer" },
+          text: "typing",
+          cursor: 6,
+        });
+      }
+      return next(e);
+    },
+  );
+  await start($, w);
+  await goIdle(w);
+  await w.emit(ask());
+  expect(edited).toBe(true);
+  expect(w.submits).toHaveLength(0);
+  expect((await userPrompt($, "now send")).context).toHaveLength(1);
+});
+
 test("a draft started during checkout validation prevents a wake", async ($, on) => {
   const w = world(on, mock);
   await start($, w);

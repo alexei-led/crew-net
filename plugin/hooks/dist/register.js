@@ -940,6 +940,7 @@ async function change($, fn) {
 var run;
 var generation = 0;
 var lastTypingMs;
+var activityVersion = 0;
 var lastUserPromptMs;
 var lastComposerText;
 var paneData;
@@ -1025,9 +1026,11 @@ async function wake($, r, p) {
   if (!(await matchingPending($, r, [p]))?.length)
     return false;
   const token = nonce();
+  const activityBefore = activityVersion;
   const activity = await signals($, await readSession($));
   const nowMs = await $.clock.now();
   let armed = false;
+  let previousWakeAtMs = 0;
   await change($, (s) => {
     armed = run === r && s.sessionId === r.hello.session && s.wake.token === null && s.wake.turnId === null && s.turnId === null && s.pending.some((x) => x.id === p.id) && decide({ kind: p.request, wakeable: p.wakeable }, {
       ...activity,
@@ -1037,6 +1040,7 @@ async function wake($, r, p) {
     }, r.settings, nowMs).includes("wake");
     if (!armed)
       return s;
+    previousWakeAtMs = s.lastWakeAtMs;
     return {
       ...s,
       wake: { token, turnId: null, ref: p.ref, ownPr: p.ownPr },
@@ -1048,8 +1052,14 @@ async function wake($, r, p) {
     return false;
   const wakeBand = bandEntry(p.id, "wake", `woke this session for ${p.ref}`, nowMs);
   const status = await change($, (s) => run === r && s.wake.token === token ? wakeBand(s) : s);
-  if (run !== r || status.wake.token !== token) {
-    await change($, (s) => s.wake.token === token ? { ...s, wake: { ...INITIAL.wake } } : s);
+  if (run !== r || status.wake.token !== token || activityVersion !== activityBefore) {
+    await change($, (s) => s.wake.token === token ? {
+      ...s,
+      wake: { ...INITIAL.wake },
+      lastWakeAtMs: previousWakeAtMs,
+      pending: run === r ? [...s.pending, { ...p, wakeable: false }] : s.pending,
+      band: s.band.filter((b) => b.kind !== "wake" || b.id !== p.id)
+    } : s);
     return false;
   }
   const undo = async (why) => {
@@ -1121,7 +1131,7 @@ async function onItem($, r, event) {
   }
   if (!current(await change($, (x) => current(x) ? {
     ...bandEntry(item.id, "item", bandText(item, outcome), nowMs, bandGlyph(item))(x),
-    seen: [...x.seen, { id: item.id, outcome }].slice(-SEEN_KEEP)
+    seen: x.seen.some((p) => p.id === item.id && p.outcome === "shown") ? x.seen : [...x.seen, { id: item.id, outcome }].slice(-SEEN_KEEP)
   } : x)))
     return;
   await send($, r, [{ type: "ack", id: item.id, outcome }]);
@@ -1336,6 +1346,7 @@ function register(on, options) {
     return next(e);
   });
   on("prompt.edit", ($, e, next) => {
+    ++activityVersion;
     $.clock.now().then((t) => {
       lastTypingMs = t;
     }).catch(ignore);
@@ -1344,6 +1355,7 @@ function register(on, options) {
   on("prompt.submit", async ($, e, next) => {
     if (e.origin.kind !== "composer")
       return next(e);
+    ++activityVersion;
     lastUserPromptMs = await $.clock.now();
     lastComposerText = e.text;
     await followSession($);
@@ -1360,25 +1372,30 @@ function register(on, options) {
       ...e,
       context: [...e.context ?? [], ...matching.map((p) => p.framed)]
     } : e);
-    if (result.drop === undefined || matching.length !== queued.length) {
-      const kept = new Set(result.drop === undefined ? [] : matching.map((p) => p.id));
-      const ids = new Set(queued.filter((p) => !kept.has(p.id)).map((p) => p.id));
+    const frames = new Set(result.drop === undefined ? result.context : undefined);
+    const matchingIds = new Set(matching.map((p) => p.id));
+    const consumed = new Set(queued.filter((p) => !matchingIds.has(p.id) || frames.has(p.framed)).map((p) => p.id));
+    const shown = matching.filter((p) => p.request === "reply" && frames.has(p.framed)).map((p) => ({ id: p.id, outcome: "shown" }));
+    if (consumed.size) {
+      const shownIds = new Set(shown.map((p) => p.id));
       await change($, (s) => run === r && s.sessionId === r.hello.session ? {
         ...s,
-        pending: s.pending.filter((p) => !ids.has(p.id)),
-        band: s.band.filter((b) => !(b.kind === "item" && ids.has(b.id)))
+        pending: s.pending.filter((p) => !consumed.has(p.id)),
+        band: s.band.filter((b) => !(b.kind === "item" && consumed.has(b.id))),
+        seen: [
+          ...s.seen.filter((p) => !shownIds.has(p.id)),
+          ...shown
+        ].slice(-SEEN_KEEP)
       } : s);
     }
-    if (result.drop === undefined) {
-      const shown = matching.filter((p) => p.request === "reply").map((p) => ({ type: "ack", id: p.id, outcome: "shown" }));
-      if (shown.length)
-        await send($, r, shown);
-    }
+    if (shown.length)
+      await send($, r, shown.map((p) => ({ type: "ack", ...p })));
     return result;
   });
   on("turn.start", async ($, e, next) => {
     if (e.agentId !== undefined)
       return next(e);
+    ++activityVersion;
     const ownPrompt = lastComposerText !== undefined && e.text === lastComposerText;
     if (ownPrompt)
       lastComposerText = undefined;

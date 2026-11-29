@@ -126,6 +126,7 @@ let generation = 0;
 // Session signals in module variables: a reload loses them, and the load
 // time counts as activity, so a reload never wakes a session at once.
 let lastTypingMs: number | undefined;
+let activityVersion = 0;
 let lastUserPromptMs: number | undefined;
 /** The developer's last prompt, to tell their turn from an armed wake. */
 let lastComposerText: string | undefined;
@@ -247,9 +248,11 @@ async function matchingPending(
 async function wake($: Engine, r: Run, p: CrewNetPending): Promise<boolean> {
   if (!(await matchingPending($, r, [p]))?.length) return false;
   const token = nonce();
+  const activityBefore = activityVersion;
   const activity = await signals($, await readSession($));
   const nowMs = await $.clock.now();
   let armed = false;
+  let previousWakeAtMs = 0;
   await change($, (s) => {
     armed =
       run === r &&
@@ -270,6 +273,7 @@ async function wake($: Engine, r: Run, p: CrewNetPending): Promise<boolean> {
         nowMs,
       ).includes("wake");
     if (!armed) return s;
+    previousWakeAtMs = s.lastWakeAtMs;
     return {
       ...s,
       wake: { token, turnId: null, ref: p.ref, ownPr: p.ownPr },
@@ -287,9 +291,24 @@ async function wake($: Engine, r: Run, p: CrewNetPending): Promise<boolean> {
   const status = await change($, (s) =>
     run === r && s.wake.token === token ? wakeBand(s) : s,
   );
-  if (run !== r || status.wake.token !== token) {
+  // Activity hooks stamp synchronously, so an edit or turn during the state
+  // write cancels a wake even before that hook's own state write lands.
+  if (
+    run !== r ||
+    status.wake.token !== token ||
+    activityVersion !== activityBefore
+  ) {
     await change($, (s) =>
-      s.wake.token === token ? { ...s, wake: { ...INITIAL.wake } } : s,
+      s.wake.token === token
+        ? {
+            ...s,
+            wake: { ...INITIAL.wake },
+            lastWakeAtMs: previousWakeAtMs,
+            pending:
+              run === r ? [...s.pending, { ...p, wakeable: false }] : s.pending,
+            band: s.band.filter((b) => b.kind !== "wake" || b.id !== p.id),
+          }
+        : s,
     );
     return false;
   }
@@ -409,7 +428,11 @@ async function onItem($: Engine, r: Run, event: ItemEvent): Promise<void> {
                 nowMs,
                 bandGlyph(item),
               )(x),
-              seen: [...x.seen, { id: item.id, outcome }].slice(-SEEN_KEEP),
+              seen: x.seen.some(
+                (p) => p.id === item.id && p.outcome === "shown",
+              )
+                ? x.seen
+                : [...x.seen, { id: item.id, outcome }].slice(-SEEN_KEEP),
             }
           : x,
       ),
@@ -663,6 +686,7 @@ export function register(on: On, options: PluginOptions): void {
   });
 
   on("prompt.edit", ($, e, next) => {
+    ++activityVersion;
     // Per keystroke: never delay the edit.
     $.clock
       .now()
@@ -675,6 +699,7 @@ export function register(on: On, options: PluginOptions): void {
 
   on("prompt.submit", async ($, e, next) => {
     if (e.origin.kind !== "composer") return next(e);
+    ++activityVersion;
     lastUserPromptMs = await $.clock.now();
     lastComposerText = e.text;
     await followSession($);
@@ -692,35 +717,49 @@ export function register(on: On, options: PluginOptions): void {
           }
         : e,
     );
-    if (result.drop === undefined || matching.length !== queued.length) {
-      const kept = new Set(
-        result.drop === undefined ? [] : matching.map((p) => p.id),
-      );
-      const ids = new Set(
-        queued.filter((p) => !kept.has(p.id)).map((p) => p.id),
-      );
-      // The band announced these; the prompt has now carried them to Claude.
+    const frames = new Set(
+      result.drop === undefined ? result.context : undefined,
+    );
+    const matchingIds = new Set(matching.map((p) => p.id));
+    const consumed = new Set(
+      queued
+        .filter((p) => !matchingIds.has(p.id) || frames.has(p.framed))
+        .map((p) => p.id),
+    );
+    const shown = matching
+      .filter((p) => p.request === "reply" && frames.has(p.framed))
+      .map((p) => ({ id: p.id, outcome: "shown" }) as const);
+    if (consumed.size) {
+      const shownIds = new Set(shown.map((p) => p.id));
       await change($, (s) =>
         run === r && s.sessionId === r.hello.session
           ? {
               ...s,
-              pending: s.pending.filter((p) => !ids.has(p.id)),
-              band: s.band.filter((b) => !(b.kind === "item" && ids.has(b.id))),
+              pending: s.pending.filter((p) => !consumed.has(p.id)),
+              band: s.band.filter(
+                (b) => !(b.kind === "item" && consumed.has(b.id)),
+              ),
+              // A failed send can be retried when the watcher replays this claim.
+              seen: [
+                ...s.seen.filter((p) => !shownIds.has(p.id)),
+                ...shown,
+              ].slice(-SEEN_KEEP),
             }
           : s,
       );
     }
-    if (result.drop === undefined) {
-      const shown = matching
-        .filter((p) => p.request === "reply")
-        .map((p) => ({ type: "ack", id: p.id, outcome: "shown" }) as const);
-      if (shown.length) await send($, r, shown);
-    }
+    if (shown.length)
+      await send(
+        $,
+        r,
+        shown.map((p) => ({ type: "ack", ...p })),
+      );
     return result;
   });
 
   on("turn.start", async ($, e, next) => {
     if (e.agentId !== undefined) return next(e);
+    ++activityVersion;
     const ownPrompt =
       lastComposerText !== undefined && e.text === lastComposerText;
     if (ownPrompt) lastComposerText = undefined;

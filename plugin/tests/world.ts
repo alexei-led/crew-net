@@ -120,6 +120,7 @@ export interface World {
   inboxJson: string;
   draft: string;
   duringScopeCheck?: () => void;
+  stripContext?: boolean;
   sessionId: string;
   /** What `$.session.root()` answers: `/cd` or a worktree move changes it. */
   root: string;
@@ -277,7 +278,7 @@ export function world(on: On, mock: Mock): World {
   on("prompt.submit", (_$, e) => {
     w.submits.push(e);
     const entered =
-      e.context === undefined
+      e.context === undefined || w.stripContext
         ? { text: e.text, origin: e.origin }
         : { text: e.text, context: e.context, origin: e.origin };
     if (e.origin.kind === "plugin" && w.dropPluginSubmits)

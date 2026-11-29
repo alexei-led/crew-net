@@ -15,7 +15,7 @@ export type CrewNetBandEntry = {
 /** An item already handled, with the ack outcome to send again on a replay. */
 export type CrewNetSeen = {
   id: string;
-  outcome: "context" | "band" | "wake" | "ignored";
+  outcome: "context" | "band" | "wake" | "ignored" | "shown";
 };
 
 /** Framed text waiting for the next user prompt, and what may still wake for it. */

@@ -4691,6 +4691,8 @@ async function deliverTo(ports, sessionId, options) {
       continue;
     const direct = isDirectRequest(item);
     const reply = isMatchedReply(item);
+    if (reply && options.replayMs <= 0)
+      continue;
     const repoFallback = direct || reply;
     if (!repoFallback && !ACTIONABLE_EVENTS.has(item.event ?? ""))
       continue;

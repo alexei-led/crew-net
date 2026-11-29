@@ -213,6 +213,8 @@ Automatic delivery expires after 14 days. Ordinary news expires from the local
 inbox at the same time. Addressed requests without a terminal reply, including
 accepted requests, stay available explicitly. So do matched replies until the
 mod confirms they reached a prompt. A claim alone does not make a reply read.
+Without the mod, replies stay in the explicit inbox: the command hook cannot
+confirm delivery.
 Prune removes expired items before their claims and preserves the terminal reply
 marker so a comment edit cannot reopen a request. GitHub and cursors are unchanged.
 

@@ -79,6 +79,8 @@ export async function deliverTo(
     if (expiresAtMs <= nowMs || options.sent?.has(item.id)) continue;
     const direct = isDirectRequest(item);
     const reply = isMatchedReply(item);
+    // The shell prompt hook cannot confirm which text entered the prompt.
+    if (reply && options.replayMs <= 0) continue;
     const repoFallback = direct || reply;
     if (!repoFallback && !ACTIONABLE_EVENTS.has(item.event ?? "")) continue;
     const itemRef = itemRepoRef(item);
