@@ -58,7 +58,7 @@ jobs:
           gh api "$url" | jq -e --arg sha "$GITHUB_SHA" '
             .workflow_runs | any(.head_sha == $sha and .head_branch == "main" and .conclusion == "success")' >/dev/null || {
             echo "release needs a successful CI run on main for commit $GITHUB_SHA" >&2; exit 1; }
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26
           package-manager-cache: false
@@ -108,7 +108,7 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26
           package-manager-cache: false
