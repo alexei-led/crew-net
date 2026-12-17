@@ -11,8 +11,8 @@ import {
   type WorkFacts,
 } from "./index";
 
-const REPO = "doiteng/reflex";
-const OMNI = "doiteng/omni";
+const REPO = "acme/app";
+const SERVICE = "acme/service";
 
 const work = (
   owner: string,
@@ -53,7 +53,7 @@ describe("classify: conflict and overlap", () => {
       mine: { repo: REPO, owner: "alexei", branch: "alexei-feat" },
       other: { repo: REPO, owner: "maria", branch: "maria-feat", pr: 2318 },
       paths: ["a.ts", "x.ts"],
-      key: "conflict||doiteng/reflex:alexei-feat|doiteng/reflex#2318|a.ts,x.ts",
+      key: "conflict||acme/app:alexei-feat|acme/app#2318|a.ts,x.ts",
       mayWake: false,
     });
   });
@@ -89,7 +89,7 @@ describe("classify: conflict and overlap", () => {
   test("bare branch of another developer is compared", () => {
     const [f] = run(work("a", ["x.ts"]), work("b", ["x.ts"]));
     expect(f?.other).toEqual({ repo: REPO, owner: "b", branch: "b-feat" });
-    expect(f?.key).toContain("doiteng/reflex:b-feat");
+    expect(f?.key).toContain("acme/app:b-feat");
   });
 
   test("different base: nothing", () => {
@@ -200,7 +200,7 @@ describe("classify: order with declared contracts", () => {
     producer: ["api/openapi/**"],
     consumers: [
       { pattern: "web/src/api/**" },
-      { repo: OMNI, pattern: "clients/reflex/**" },
+      { repo: SERVICE, pattern: "clients/app/**" },
     ],
   };
   const config: Partial<RadarConfig> = { contracts: { [REPO]: [api] } };
@@ -228,19 +228,19 @@ describe("classify: order with declared contracts", () => {
   });
 
   test("cross-repo consumer in the named repo", () => {
-    const mine = work("a", ["clients/reflex/u.ts"], {
-      repo: OMNI,
+    const mine = work("a", ["clients/app/u.ts"], {
+      repo: SERVICE,
       base: "dev",
     });
     expect(order(mine, work("b", ["api/openapi/u.yaml"]))).toEqual([
-      ["other", "api", ["api/openapi/u.yaml", "clients/reflex/u.ts"]],
+      ["other", "api", ["api/openapi/u.yaml", "clients/app/u.ts"]],
     ]);
   });
 
   test("cross-repo producer is mine", () => {
-    const theirs = work("b", ["clients/reflex/u.ts"], { repo: OMNI });
+    const theirs = work("b", ["clients/app/u.ts"], { repo: SERVICE });
     expect(order(work("a", ["api/openapi/u.yaml"]), theirs)).toEqual([
-      ["mine", "api", ["api/openapi/u.yaml", "clients/reflex/u.ts"]],
+      ["mine", "api", ["api/openapi/u.yaml", "clients/app/u.ts"]],
     ]);
   });
 
@@ -257,7 +257,7 @@ describe("classify: order with declared contracts", () => {
   });
 
   test("local consumer globs do not apply in another repo", () => {
-    const mine = work("a", ["web/src/api/u.ts"], { repo: OMNI });
+    const mine = work("a", ["web/src/api/u.ts"], { repo: SERVICE });
     expect(order(mine, work("b", ["api/openapi/u.yaml"]))).toEqual([]);
   });
 
@@ -266,7 +266,7 @@ describe("classify: order with declared contracts", () => {
       work("a", ["web/src/api/u.ts"]),
       work("b", ["api/openapi/u.yaml"]),
       clean,
-      { contracts: { "DoitEng/Reflex": [api] } },
+      { contracts: { "Acme/App": [api] } },
     );
     expect(findings.map((f) => f.contract)).toEqual(["api"]);
   });
@@ -278,13 +278,13 @@ test("a parsed crew-net.yml drives order findings across repos", () => {
       "contracts:",
       "  - name: api",
       "    producer: [api/openapi/**]",
-      `    consumers: [web/src/api/**, "${OMNI}:clients/reflex/**"]`,
+      `    consumers: [web/src/api/**, "${SERVICE}:clients/app/**"]`,
     ].join("\n"),
   );
   if (!parsed.ok) throw new Error(parsed.detail);
   const findings = classify(
     {
-      mine: work("a", ["clients/reflex/u.ts"], { repo: OMNI }),
+      mine: work("a", ["clients/app/u.ts"], { repo: SERVICE }),
       theirs: work("b", ["api/openapi/u.yaml"]),
       merge: clean,
     },
@@ -319,7 +319,7 @@ describe("stale", () => {
         mine: { repo: REPO, owner: "alexei", branch: "alexei-feat", pr: 2310 },
         other: { repo: REPO, owner: "maria", pr: 2305 },
         paths: ["api/server.ts", "web/a.ts"],
-        key: "stale||doiteng/reflex#2310|doiteng/reflex#2305|api/server.ts,web/a.ts",
+        key: "stale||acme/app#2310|acme/app#2305|api/server.ts,web/a.ts",
         mayWake: false,
       },
     ]);
@@ -328,7 +328,7 @@ describe("stale", () => {
   test.each<[string, LandedFacts]>([
     ["disjoint files", landed(1, ["z.ts"])],
     ["another base", landed(1, ["web/a.ts"], { base: "dev" })],
-    ["another repo", landed(1, ["web/a.ts"], { repo: OMNI })],
+    ["another repo", landed(1, ["web/a.ts"], { repo: SERVICE })],
     ["a bot", landed(1, ["web/a.ts"], { owner: "renovate[bot]" })],
   ])("nothing for %s", (_name, pr) => {
     expect(stale(mine, [pr])).toEqual([]);

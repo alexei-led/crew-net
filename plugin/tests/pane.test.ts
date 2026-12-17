@@ -14,7 +14,7 @@ import {
   world,
 } from "./world";
 
-const ID = "comment:github.com/doiteng/reflex#2318:1";
+const ID = "comment:github.com/acme/app#2318:1";
 
 test("/team opens the pane, reads the store, and a second /team closes it", async ($, on) => {
   const w = world(on, mock);
@@ -24,7 +24,7 @@ test("/team opens the pane, reads the store, and a second /team closes it", asyn
   expect(w.panes).toEqual(["team"]);
   expect(w.reads.map((a) => a.slice(2))).toContainEqual(["digest", "--json"]);
   expect(w.reads.map((a) => a.slice(2).join(" "))).toContain(
-    "inbox --json --repo doiteng/reflex",
+    "inbox --json --repo acme/app",
   );
   await team($);
   expect(w.panes).toEqual([]);
@@ -71,7 +71,7 @@ test("the pane lists requests, radar, merge order and my PRs with the shared gly
   for (const surface of SURFACES) {
     const ui = await mountPane($, w, surface);
     expect((await ui.find({ key: "open:1" }))?.props.label).toBe(
-      "◆ maria asks on doiteng/reflex#2318 · 12m",
+      "◆ maria asks on acme/app#2318 · 12m",
     );
     expect(
       (await ui.find({ type: "Text", text: /users\.tier column/ }))?.text,
@@ -108,7 +108,7 @@ test("a number opens the request; the detail frames the peer's text and the answ
   expect(
     await ui.find({
       type: "Text",
-      text: "https://github.com/doiteng/reflex/issues/2318",
+      text: "https://github.com/acme/app/issues/2318",
     }),
   ).toBeDefined();
   // An ask is answered, not accepted.
@@ -117,7 +117,7 @@ test("a number opens the request; the detail frames the peer's text and the answ
   await ui.press({ key: "answer" });
   expect(w.fills).toHaveLength(1);
   expect(w.fills[0]).toContain(`crew-net reply "${ID}"`);
-  expect(w.fills[0]).toContain("maria asks on doiteng/reflex#2318");
+  expect(w.fills[0]).toContain("maria asks on acme/app#2318");
   expect(w.fills[0]).not.toContain("rm -rf");
   expect(w.panes).toEqual([]);
   await ui.unmount();
@@ -178,7 +178,7 @@ test("o opens the thread on GitHub", async ($, on) => {
   await ui.press({ key: "open:1" });
   await ui.press({ key: "open" });
   expect(w.opened).toEqual([
-    ["open", "https://github.com/doiteng/reflex/issues/2318"],
+    ["open", "https://github.com/acme/app/issues/2318"],
   ]);
   await ui.unmount();
 });

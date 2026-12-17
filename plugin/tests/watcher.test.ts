@@ -30,7 +30,7 @@ test("the watcher starts with hello for this session and stays without stdin", a
     worktree: ROOT,
     pid: PID,
     settings: { autoWake: true },
-    repo: "doiteng/reflex",
+    repo: "acme/app",
   });
 });
 
@@ -159,17 +159,17 @@ test("/clear: the next tick restarts the watcher for the new session id", async 
 test("a moved session root restarts the watcher in the new worktree", async ($, on) => {
   const w = world(on, mock);
   await start($, w);
-  w.root = "/w/omni";
-  w.remote = "git@github.com:doiteng/omni.git";
+  w.root = "/w/service";
+  w.remote = "git@github.com:acme/service.git";
   await w.exit();
   await w.clock.advance(MINUTE);
   await w.idle(w.spawns.length);
   const last = w.spawns.at(-1);
-  expect(last?.cwd).toBe("/w/omni");
+  expect(last?.cwd).toBe("/w/service");
   expect(JSON.parse(last?.input ?? "{}")).toMatchObject({
     session: "session-1",
-    worktree: "/w/omni",
-    repo: "doiteng/omni",
+    worktree: "/w/service",
+    repo: "acme/service",
   });
 });
 

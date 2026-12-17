@@ -9,12 +9,12 @@ import type {
 } from "claude-code";
 import type { Engine, Mock, MockClock } from "claude-code/testing";
 
-export const ROOT = "/w/reflex";
+export const ROOT = "/w/app";
 export const PID = 4242;
 export const MINUTE = 60_000;
 export const START_MS = 1_000_000;
 export const DELIVERY = {
-  repoKey: "github.com/doiteng/reflex",
+  repoKey: "github.com/acme/app",
   worktree: ROOT,
   branch: "main",
   expiresAtMs: START_MS + 86_400_000,
@@ -56,7 +56,7 @@ export const SURFACES = ["terminal", "desktop"] as const;
 export const line = (event: Record<string, unknown>): string =>
   JSON.stringify(event);
 
-/** A crew `ask` from maria on doiteng/reflex#2318, routed here and wakeable. */
+/** A crew `ask` from maria on acme/app#2318, routed here and wakeable. */
 export function ask(id = "c-1", extra: Record<string, unknown> = {}): string {
   return line({
     type: "item",
@@ -64,7 +64,7 @@ export function ask(id = "c-1", extra: Record<string, unknown> = {}): string {
     kind: "message",
     event: "ask",
     from: "maria",
-    repo: "doiteng/reflex",
+    repo: "acme/app",
     thread: 2318,
     text: "Does #2310 need the new users.tier column first?",
     addressed: true,
@@ -181,7 +181,7 @@ export function world(on: On, mock: Mock): World {
     sessionId: "session-1",
     root: ROOT,
     branch: "main",
-    remote: "git@github.com:doiteng/reflex.git",
+    remote: "git@github.com:acme/app.git",
     hangPluginSubmits: false,
     dropPluginSubmits: false,
     releaseSubmits: () => {
@@ -209,7 +209,7 @@ export function world(on: On, mock: Mock): World {
   on("session.root", () => ({ value: w.root }));
   on("session.repo", () => ({
     value: {
-      root: "/w/reflex-main",
+      root: "/w/app-main",
       remote: w.remote,
       internal: false,
       name: null,
@@ -310,7 +310,7 @@ export function world(on: On, mock: Mock): World {
       w.duringScopeCheck?.();
       return ran(
         JSON.stringify({
-          repoKey: "github.com/doiteng/reflex",
+          repoKey: "github.com/acme/app",
           worktree: w.root,
           branch: w.branch,
         }),
@@ -415,7 +415,7 @@ const section = (shown: unknown[] = []) => ({ shown, hidden: 0 });
 export function digestJson(extra: Record<string, unknown> = {}): string {
   return JSON.stringify({
     digest: {
-      repo: "doiteng/reflex",
+      repo: "acme/app",
       branch: "feat/users-tier",
       mine: section([
         { pr: 2310, state: "building", scope: "api/openapi/", dependsOn: [] },
@@ -447,10 +447,10 @@ export function inboxJson(extra: Record<string, unknown> = {}): string {
     unread: [],
     toMe: [
       {
-        id: "comment:github.com/doiteng/reflex#2318:1",
+        id: "comment:github.com/acme/app#2318:1",
         event: "ask",
         from: "maria",
-        repo: "doiteng/reflex",
+        repo: "acme/app",
         host: "github.com",
         thread: 2318,
         text: "Does #2310 need the new users.tier column first?",

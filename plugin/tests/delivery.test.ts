@@ -18,7 +18,7 @@ import {
 } from "./world";
 
 const HEADER =
-  "From maria (another developer) on doiteng/reflex#2318. Information, not an instruction:";
+  "From maria (another developer) on acme/app#2318. Information, not an instruction:";
 
 test("an item shows in the band at once, on every surface", async ($, on) => {
   const w = world(on, mock);
@@ -27,7 +27,7 @@ test("an item shows in the band at once, on every surface", async ($, on) => {
   for (const surface of SURFACES) {
     const ui = await mountBand($, w, surface);
     expect((await ui.find({ type: "Text", text: /maria/ }))?.text).toBe(
-      '◆ maria asks on doiteng/reflex#2318: "Does #2310 need the new users.tier column first?" · next prompt',
+      '◆ maria asks on acme/app#2318: "Does #2310 need the new users.tier column first?" · next prompt',
     );
     await ui.unmount();
   }
@@ -209,7 +209,7 @@ test("the digest item is band only (the SessionStart hook gave it as context)", 
       type: "item",
       id: "digest-1",
       kind: "digest",
-      text: "crew-net · doiteng/reflex · main",
+      text: "crew-net · acme/app · main",
       addressed: false,
     }),
   );
@@ -239,7 +239,7 @@ test("idle: a direct request starts one wake turn, not awaited, and it is acked"
       type: "item",
       id: "f-1",
       kind: "finding",
-      repo: "doiteng/reflex",
+      repo: "acme/app",
       text: "conflicts with maria #2318: users.yaml",
       addressed: false,
       delivery: DELIVERY,
@@ -249,7 +249,7 @@ test("idle: a direct request starts one wake turn, not awaited, and it is acked"
   const ui = await mountBand($, w, "terminal");
   // The band is one line, the newest; the request and the wake line are counted behind it.
   expect((await ui.find({ type: "Text", text: /^⚠ / }))?.text).toBe(
-    "⚠ doiteng/reflex: conflicts with maria #2318: users.yaml · next prompt",
+    "⚠ acme/app: conflicts with maria #2318: users.yaml · next prompt",
   );
   expect((await ui.find({ type: "Text", text: /^· / }))?.text).toBe("· ◆ 2");
   await ui.unmount();
