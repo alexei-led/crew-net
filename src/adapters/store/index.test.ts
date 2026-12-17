@@ -58,7 +58,7 @@ const item = (id = "comment:42", text = "hello"): ItemEvent => ({
 const request = (id: string, status: "open" | "in-progress" = "open") =>
   ({
     id,
-    repo: "github.com/doiteng/reflex",
+    repo: "github.com/acme/app",
     number: 2318,
     to: "maria",
     kind: "ask",
@@ -75,8 +75,8 @@ const session = (
   pid: process.pid,
   harness: "claude",
   role: "lead",
-  worktree: "/work/reflex",
-  repo: "github.com/doiteng/reflex",
+  worktree: "/work/app",
+  repo: "github.com/acme/app",
   branch: "feat/tier",
   ...extra,
 });
@@ -393,7 +393,7 @@ describe("sessions", () => {
 describe("repos, cursors, kv", () => {
   test("repo snapshot and radar live under host/owner/repo", async () => {
     const store = open();
-    const repo = { host: "github.com", owner: "doiteng", name: "reflex" };
+    const repo = { host: "github.com", owner: "acme", name: "app" };
     expect(await store.repos.read(repo, "snapshot")).toBeUndefined();
     await store.repos.write(repo, "snapshot", { pulls: [1], etag: "W/1" });
     await store.repos.write(repo, "radar", []);
@@ -403,9 +403,9 @@ describe("repos, cursors, kv", () => {
       etag: "W/1",
     });
     expect(await replay.repos.read(repo, "radar")).toEqual([]);
-    expect(mode(join(dir, "repos", "github.com", "doiteng"))).toBe(0o700);
+    expect(mode(join(dir, "repos", "github.com", "acme"))).toBe(0o700);
     expect(
-      existsSync(join(dir, "repos/github.com/doiteng/reflex/snapshot.json")),
+      existsSync(join(dir, "repos/github.com/acme/app/snapshot.json")),
     ).toBe(true);
   });
 

@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { type LiveSession, type Route, type RouteItem, route } from "./index";
 
-const REPO = "doiteng/reflex";
-const OTHER = "doiteng/omni";
+const REPO = "acme/app";
+const OTHER = "acme/service";
 
 const session = (id: string, over: Partial<LiveSession> = {}): LiveSession => ({
   id,
@@ -10,7 +10,7 @@ const session = (id: string, over: Partial<LiveSession> = {}): LiveSession => ({
   repo: REPO,
   worktree: `/w/${id}`,
   branch: "main",
-  cloneRoot: "/w/reflex",
+  cloneRoot: "/w/app",
   lastActiveMs: 100,
   ...over,
 });
@@ -67,13 +67,13 @@ describe("route", () => {
     ],
     [
       "repo match is case-insensitive",
-      { ...onPr, repo: "DoitEng/Reflex" },
+      { ...onPr, repo: "Acme/App" },
       [session("a", { branch: "feat/users" })],
       to("a", "checkout"),
     ],
     [
       "fork PR head branch does not match a local checkout",
-      { ...onPr, branch: "main", headRepo: "someone/reflex" },
+      { ...onPr, branch: "main", headRepo: "someone/app" },
       [
         session("a", { branch: "main", lastActiveMs: 1 }),
         session("b", { branch: "dev", lastActiveMs: 5 }),
@@ -82,7 +82,7 @@ describe("route", () => {
     ],
     [
       "head repo equal to the repo is not a fork",
-      { ...onPr, headRepo: "DOITENG/reflex" },
+      { ...onPr, headRepo: "ACME/app" },
       [session("a", { branch: "feat/users" })],
       to("a", "checkout"),
     ],
@@ -94,11 +94,11 @@ describe("route", () => {
         session("w", {
           role: "worker",
           branch: "feat/users",
-          worktree: "/w/reflex.worktrees/users",
+          worktree: "/w/app.worktrees/users",
           lastActiveMs: 999,
         }),
-        session("lead1", { cloneRoot: "/w/reflex", lastActiveMs: 1 }),
-        session("lead2", { cloneRoot: "/w/reflex-2", lastActiveMs: 50 }),
+        session("lead1", { cloneRoot: "/w/app", lastActiveMs: 1 }),
+        session("lead2", { cloneRoot: "/w/app-2", lastActiveMs: 50 }),
       ],
       to("lead1", "clone", false),
     ],

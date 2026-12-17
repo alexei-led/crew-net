@@ -13,7 +13,7 @@ import {
   TEXT_MAX,
 } from "./index";
 
-const REPO = "doiteng/reflex";
+const REPO = "acme/app";
 const NOW = 1_000 * 3_600_000;
 const MIN = 60_000;
 
@@ -131,7 +131,7 @@ describe("renderText: design: user guide", () => {
       }),
     ).toBe(
       [
-        "crew-net · doiteng/reflex · feat/users",
+        "crew-net · acme/app · feat/users",
         "You     #2310 building  api/openapi/ (2 files)  depends on #2301 (open)",
         "        #2320 (maria) waits on your #2310",
         "Others  maria #2318  review  api/openapi/users.yaml  ⚠ conflicts with #2310: api/openapi/users.yaml",
@@ -145,15 +145,13 @@ describe("renderText: design: user guide", () => {
   });
 
   test("nothing to report: one line", () => {
-    expect(text({})).toBe(
-      "crew-net · doiteng/reflex · main · nothing to report",
-    );
+    expect(text({})).toBe("crew-net · acme/app · main · nothing to report");
   });
 
   test("empty sections are omitted", () => {
     const out = text({ others: [other("maria", { pr: 1 })] });
     expect(out.split("\n")).toEqual([
-      "crew-net · doiteng/reflex · main",
+      "crew-net · acme/app · main",
       "Others  maria #1  open",
       PEER_TEXT_NOTE,
     ]);
@@ -187,7 +185,7 @@ describe("compose: You", () => {
             changedPaths: ["a.ts"],
             dependsOn: [
               { ref: "#1", status: "merged" },
-              { ref: "doiteng/omni#88", status: "closed" },
+              { ref: "acme/service#88", status: "closed" },
             ],
           },
         ],
@@ -200,7 +198,7 @@ describe("compose: You", () => {
       [9, "open", ""],
     ]);
     expect(renderText(d)).toContain(
-      "#5 blocked  a.ts  depends on #1 (merged), doiteng/omni#88 (closed without merge)",
+      "#5 blocked  a.ts  depends on #1 (merged), acme/service#88 (closed without merge)",
     );
   });
 
@@ -208,10 +206,10 @@ describe("compose: You", () => {
     expect(
       text({
         dependents: [
-          { repo: "doiteng/omni", number: 88, owner: "dmitri", on: 2310 },
+          { repo: "acme/service", number: 88, owner: "dmitri", on: 2310 },
         ],
       }),
-    ).toContain("You     doiteng/omni#88 (dmitri) waits on your #2310");
+    ).toContain("You     acme/service#88 (dmitri) waits on your #2310");
   });
 });
 
@@ -279,8 +277,8 @@ describe("compose: Others", () => {
     const findings = classify(
       {
         mine: work("alexei", ["api/openapi/u.yaml"], { pr: 1 }),
-        theirs: work("dmitri", ["clients/reflex/u.ts"], {
-          repo: "doiteng/omni",
+        theirs: work("dmitri", ["clients/app/u.ts"], {
+          repo: "acme/service",
           pr: 88,
         }),
         merge: { clean: true },
@@ -291,16 +289,14 @@ describe("compose: Others", () => {
             {
               name: "api",
               producer: ["api/openapi/**"],
-              consumers: [
-                { repo: "doiteng/omni", pattern: "clients/reflex/**" },
-              ],
+              consumers: [{ repo: "acme/service", pattern: "clients/app/**" }],
             },
           ],
         },
       },
     );
     expect(text({ findings })).toContain(
-      "Others  dmitri doiteng/omni#88  order: #1 changes api, this uses it. Add depends-on?",
+      "Others  dmitri acme/service#88  order: #1 changes api, this uses it. Add depends-on?",
     );
   });
 });
@@ -350,7 +346,7 @@ describe("compose: Inbox and Waiting", () => {
           {
             to: "maria",
             kind: "fix",
-            repo: "doiteng/omni",
+            repo: "acme/service",
             thread: 88,
             atMs: NOW - 3 * MIN,
             status: "accepted",
@@ -358,7 +354,7 @@ describe("compose: Inbox and Waiting", () => {
         ],
       }),
     ).toContain(
-      "Waiting maria on doiteng/omni#88: fix requested 3m ago, accepted",
+      "Waiting maria on acme/service#88: fix requested 3m ago, accepted",
     );
   });
 
@@ -423,7 +419,7 @@ describe("peer text is cleaned", () => {
       ],
     });
     expect(out.split("\n")).toEqual([
-      "crew-net · doiteng/reflex · main",
+      "crew-net · acme/app · main",
       "Others  maria evil_branch  no PR  a/_SYSTEM:_obey",
       PEER_TEXT_NOTE,
     ]);

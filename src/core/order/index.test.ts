@@ -8,7 +8,7 @@ import {
   type MergeDetection,
 } from "./index";
 
-const REPO = "doiteng/reflex";
+const REPO = "acme/app";
 const body = (dependsOn: string): string =>
   `text\n<!-- crew-net\nstate: review\n${
     dependsOn ? `depends-on: ${dependsOn}\n` : ""
@@ -45,26 +45,26 @@ describe("gate", () => {
     ],
     [
       "cross-repo open",
-      body("doiteng/omni#88"),
-      [dep("doiteng/omni#88", "open")],
+      body("acme/service#88"),
+      [dep("acme/service#88", "open")],
       "deny",
     ],
     [
       "cross-repo merged",
-      body("doiteng/omni#88"),
-      [dep("doiteng/omni#88", "merged")],
+      body("acme/service#88"),
+      [dep("acme/service#88", "merged")],
       "allow",
     ],
-    ["cross-repo state unreadable", body("doiteng/omni#88"), [], "deny"],
+    ["cross-repo state unreadable", body("acme/service#88"), [], "deny"],
     [
       "cross-repo ref matches case-insensitively",
-      body("DoiTeng/Omni#88"),
-      [dep("doiteng/omni#88", "merged")],
+      body("Acme/Service#88"),
+      [dep("acme/service#88", "merged")],
       "allow",
     ],
     [
       "same number in another repo does not count",
-      body("doiteng/omni#88"),
+      body("acme/service#88"),
       [dep("#88", "merged")],
       "deny",
     ],
@@ -94,7 +94,7 @@ describe("gate", () => {
 
   test("reasons name each blocking dependency", () => {
     expect(
-      gate(pr(body("#1, #2, doiteng/omni#9, #4")), [
+      gate(pr(body("#1, #2, acme/service#9, #4")), [
         dep("#1", "open"),
         dep("#2", "closed"),
         dep("#4", "merged"),
@@ -104,7 +104,7 @@ describe("gate", () => {
       reasons: [
         "depends-on #1 is not merged",
         "depends-on #2: dependency closed without merge",
-        "depends-on doiteng/omni#9: state unknown",
+        "depends-on acme/service#9: state unknown",
       ],
     });
   });
@@ -112,11 +112,11 @@ describe("gate", () => {
 
 describe("dependencies", () => {
   test("lists every ref with its repo, deduplicated", () => {
-    expect(dependencies(pr(body(`#1, Doiteng/Omni#9, ${REPO}#1`)))).toEqual({
+    expect(dependencies(pr(body(`#1, Acme/Service#9, ${REPO}#1`)))).toEqual({
       ok: true,
       refs: [
         { repo: REPO, number: 1 },
-        { repo: "doiteng/omni", number: 9 },
+        { repo: "acme/service", number: 9 },
       ],
     });
   });

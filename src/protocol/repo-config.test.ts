@@ -16,7 +16,7 @@ const designExample = `# .github/crew-net.yml
 contracts:
   - name: api
     producer: [api/openapi/**]
-    consumers: [web/src/api/**, "doiteng/omni:clients/reflex/**"]
+    consumers: [web/src/api/**, "acme/service:clients/app/**"]
   - name: db
     producer: ["**/migrations/**"]
     consumers: ["api/**/models/**"]
@@ -58,7 +58,7 @@ describe("contracts", () => {
         producer: ["api/openapi/**"],
         consumers: [
           { pattern: "web/src/api/**" },
-          { repo: "doiteng/omni", pattern: "clients/reflex/**" },
+          { repo: "acme/service", pattern: "clients/app/**" },
         ],
       },
       {

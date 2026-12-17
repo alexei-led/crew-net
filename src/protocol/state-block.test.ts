@@ -12,7 +12,7 @@ import {
 const full: StateBlock = {
   state: "building",
   scope: ["api/openapi/", "tools/core/"],
-  dependsOn: ["#2301", "doiteng/other#7"],
+  dependsOn: ["#2301", "acme/other#7"],
   extra: [],
 };
 
@@ -68,7 +68,7 @@ describe("round trip", () => {
         "<!-- crew-net",
         "state: building",
         "scope: api/openapi/, tools/core/",
-        "depends-on: #2301, doiteng/other#7",
+        "depends-on: #2301, acme/other#7",
         "-->",
       ].join("\n"),
     );

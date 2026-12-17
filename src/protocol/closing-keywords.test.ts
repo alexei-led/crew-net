@@ -2,28 +2,28 @@ import { describe, expect, test } from "bun:test";
 import { findClosingKeywords } from "./index";
 
 describe("findClosingKeywords", () => {
-  // Cases from reflex check-pr-body.py self-check, plus the forms in its grammar notes.
+  // Cases cover the self-check examples and the forms in the grammar notes.
   test.each([
     ["closes #945", "closes", "#945"],
     ["Closes: #945", "Closes", "#945"],
-    ["fixes doiteng/reflex#945", "fixes", "doiteng/reflex#945"],
+    ["fixes acme/app#945", "fixes", "acme/app#945"],
     ["resolved #945", "resolved", "#945"],
     ["**closes** #945", "closes", "#945"],
     ["No closing keyword: monitor verifies and closes #945.", "closes", "#945"],
     [
-      "closes https://github.com/doiteng/reflex/issues/945",
+      "closes https://github.com/acme/app/issues/945",
       "closes",
-      "https://github.com/doiteng/reflex/issues/945",
+      "https://github.com/acme/app/issues/945",
     ],
     [
-      "fixes https://www.github.com/doiteng/reflex/issues/945",
+      "fixes https://www.github.com/acme/app/issues/945",
       "fixes",
-      "https://www.github.com/doiteng/reflex/issues/945",
+      "https://www.github.com/acme/app/issues/945",
     ],
     [
-      "closes https://octocorp.ghe.com/doiteng/reflex/issues/945",
+      "closes https://octocorp.ghe.com/acme/app/issues/945",
       "closes",
-      "https://octocorp.ghe.com/doiteng/reflex/issues/945",
+      "https://octocorp.ghe.com/acme/app/issues/945",
     ],
     [
       "Resolves http://a.b.ghe.com/o/r/issues/1",
@@ -64,9 +64,9 @@ describe("findClosingKeywords", () => {
     "disclose #945",
     "prefix #945",
     "closes the loop.\n\n#945 stays open",
-    "see https://octocorp.ghe.com/doiteng/reflex/issues/945",
-    "closes https://example.com/doiteng/reflex/issues/945",
-    "closes https://notghe.com/doiteng/reflex/issues/945",
+    "see https://octocorp.ghe.com/acme/app/issues/945",
+    "closes https://example.com/acme/app/issues/945",
+    "closes https://notghe.com/acme/app/issues/945",
     "",
   ])("ignores %j", (text) => {
     expect(findClosingKeywords(text)).toEqual([]);

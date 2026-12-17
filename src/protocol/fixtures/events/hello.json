@@ -3,8 +3,8 @@
   "session": "9f2c41d8",
   "role": "lead",
   "harness": "claude-code",
-  "repo": "doiteng/reflex",
-  "worktree": "/Users/alexei/Workspace/reflex",
+  "repo": "acme/app",
+  "worktree": "/Users/alexei/Workspace/app",
   "branch": "feat/openapi-users",
   "pid": 4242,
   "settings": {
